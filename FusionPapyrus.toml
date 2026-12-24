@@ -1,0 +1,17 @@
+# Fusion Papyrus settings: Papyrus engine fixes. Every key takes effect on the next game launch.
+[Fixes]
+# Limit automatic overflow dumps to 32 stacks; explicit diagnostic dumps remain complete. Requires restart.
+bPapyrusStackDumpLimit = false
+# Minimum wall-clock interval between overflow dumps (1-3600 seconds). Requires restart.
+iPapyrusStackDumpIntervalSeconds = 60
+# Buffer loose PEX files once per open Store; files over 64 MiB retain vanilla reads. Requires restart.
+bPapyrusBufferedReads = false
+
+# Experimental, with no proven gain yet, so both are off. They share one hook on the engine's spin lock.
+[VM]
+# Log Papyrus VM lock contention per lock (acquires, waits, time inside the lock call) to FusionPapyrus.log. Requires restart.
+bLockProfiler = false
+# Seconds between lock profiler tables in the log (1-3600). Requires restart.
+iLockProfilerIntervalSeconds = 10
+# A busy spin lock first spins with CPU pause before the engine's Sleep loop. Requires restart.
+bSpinLockPauseFirst = false
