@@ -104,11 +104,12 @@ Function AddScriptPackage(Actor akActor, Package akPackage) Native Global
 
 Function RemoveScriptPackage(Actor akActor, Package akPackage = None) Native Global
 
-Function StartConversation(Actor akSpeaker, Actor akTarget, Topic akTopic = None) Native Global
+Function StartConversation(ObjectReference akSpeaker, Actor akTarget, Topic akTopic = None) Native Global
 {Between two NPCs with a topic: the speaker says the topic to the target (SayReply carries it on). With the player:
 the talk opens once the player can talk (no menu, combat, sneaking or other conversation, the speaker within 512
 units), on akTopic's lines when global B21_Conv_<akTopic's EditorID> gates greetings of them (converted plugins), else
-on a greeting. Until then it stays owed, also to a talk the player starts.}
+on a greeting. Until then it stays owed, also to a talk the player starts. A talking activator opens its talk with the
+player at once.}
 
 Function SayReply(TopicInfo akSaid, Actor akSpeaker, TopicInfo akReply, Bool abKeepSpeaker = false, TopicInfo akFallback = None) Native Global
 {GECK conversation choices (TCLT), from the end fragment of akSaid: the conversation partner (abKeepSpeaker: the

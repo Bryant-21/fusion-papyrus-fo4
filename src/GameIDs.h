@@ -27,12 +27,18 @@ inline const REL::VariantID GetBloodImpactMaterialCallers[]{
     // TESObjectREFR::IsAnOwner(const Actor*, bool abUseFaction, bool abRequiresOwner): 1.10.163 0x47F770, AE 1.11.240 0x562C90.
     inline constexpr REL::ID TESObjectREFRIsAnOwner{ 933798, 2202635, 2202635 };
     // ---- Fusion:Geck (src/Geck.cpp) ----
+    // Script::CompilePartialScript(ScriptCompiler*, COMPILER_NAME, TESObjectREFR*): 1.10.163 0x4E2A60, AE 1.11.240 0x5B2770.
+    inline constexpr REL::ID ScriptCompilePartialScript{ 606137, 2204288, 2204288 };
+    // Script::Run(TESObjectREFR* owner, ScriptLocals*, TESObjectREFR* container, bool): 1.10.163 0x4E25E0, AE 1.11.240 0x5B22D0.
+    inline constexpr REL::ID ScriptRun{ 661326, 2204283, 2204283 };
     // Actor::GetCurrentPackage: 1.10.163 0xDA8E60, AE 1.11.240 0xC95990.
     inline constexpr REL::ID ActorGetCurrentPackage{ 1578278, 2230164, 2230164 };
     // Actor::GetIgnoreCrime: 1.10.163 0xD75700, AE 1.11.240 0xC5EBE0.
     inline constexpr REL::ID ActorGetIgnoreCrime{ 1448516, 2229699, 2229699 };
-    // Actor::InitiateUseWeaponPackage: 1.10.163 0xD80050, AE 1.11.240 0xC69CA0.
-    inline constexpr REL::ID ActorInitiateUseWeaponPackage{ 169672, 2229808, 2229808 };
+    // TESPackage::CreatePackage(type): 1.10.163 0x717660, AE 1.11.240 0x757DB0.
+    inline constexpr REL::ID TESPackageCreatePackage{ 884776, 2211661, 2211661 };
+    // BGSPackageDataList::Copy(const BGSPackageDataList&): 1.10.163 0x6A6F80, AE 1.11.240 0x701100.
+    inline constexpr REL::ID BGSPackageDataListCopy{ 727639, 2209793, 2209793 };
     // Actor::EvaluatePackage(immediate, resetAI): 1.10.163 0xD7F980, AE 1.11.240 0xC695D0.
     inline constexpr REL::ID ActorEvaluatePackage{ 1395257, 2229805, 2229805 };
     // TESPackage::QualifyAsCurrentPackage(Actor*): 1.10.163 0x71DCA0, AE 1.11.240 0x75E770.
@@ -43,6 +49,10 @@ inline const REL::VariantID GetBloodImpactMaterialCallers[]{
     // only caller is BGSProcedureDialogueExecState::ProcessHigh (1.10.163 0x6C86C0, AE 0x7183E0) as a force greet's
     // node completes.
     inline constexpr REL::ID TaskQueueInterfaceQueueActorGreetPlayer{ 1509889, 2229206, 2229206 };
+    // TESObjectREFR::GetTopicInfoForPlayerGreeting(): 1.10.163 0x3EE9F0, AE 1.11.240 0x4F4F60.
+    inline constexpr REL::ID TESObjectREFRGetTopicInfoForPlayerGreeting{ 788539, 2200743, 2200743 };
+    // Actor::StartGreetingPlayer(TESTopicInfo*, bool activated): 1.10.163 0xD7E0E0, AE 1.11.240 0xC67F20.
+    inline constexpr REL::ID ActorStartGreetingPlayer{ 993108, 2229774, 2229774 };
     // PlayerCharacter::ResetPlayerGreetFlag / GetCanForceGreet: 1.10.163 0xEA6970 / 0xEA6A00, AE 1.11.240 0xD62C10 /
     // 0xD62CA0.
     inline constexpr REL::ID PlayerCharacterResetPlayerGreetFlag{ 1439129, 2233012, 2233012 };
@@ -154,6 +164,12 @@ namespace PapyrusBufferedReads {
     inline constexpr REL::VariantID DestroyStore{ 100530, 2251017, 2251017 };
     // LooseFileStream::DoRead, used only to identify loose stores; never patched.
     inline constexpr REL::VariantID LooseRead{ 1151291, 2269640, 2269640 };
+}
+namespace PapyrusArrayLimit {
+    // BSScript::Internal::CodeTasklet handlers of new T[n], Add and Insert.
+    inline constexpr REL::VariantID Create{ 1337567, 2315689, 2315689 };
+    inline constexpr REL::VariantID Add{ 1553607, 2315695, 2315695 };
+    inline constexpr REL::VariantID Insert{ 1311834, 2315696, 2315696 };
 }
 namespace PapyrusStackDumpLimit {
     inline constexpr REL::VariantID Dump{ 700818, 2315217, 2315217 };      // VirtualMachine::DumpRunningStacksToLog

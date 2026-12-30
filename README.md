@@ -9,13 +9,13 @@ turn on.
 It also has functions from Skyrim, Starfield, Fallout 76, the GECK and several script extender plugins, under their own
 names, for people who port scripts.
 
-Version 4.0.0.
+Version 4.1.0.
 
 ## Requirements
 
 - Fallout 4 Old Gen 1.10.163, Next Gen 1.10.984 or the latest Anniversary Edition (1.11.x). 1.10.980 is not supported.
 - F4SE and Address Library, for your version of the game.
-- [Fusion Framework](https://github.com/Bryant-21/fusion-framework-fo4) 4.0.0 or later.
+- [Fusion Framework](https://github.com/Bryant-21/fusion-framework-fo4) 4.1.0 or later.
 
 Fusion Papyrus still loads without Fusion Framework, and every script in the first table below works. You lose the
 settings page, and some of the functions for ported scripts do nothing.
@@ -48,7 +48,7 @@ every function.
 
 | Script | Functions from |
 | --- | --- |
-| `Fusion:Skyrim`, `Fusion:SKSE` | Skyrim Special Edition, SKSE64 |
+| `Fusion:Skyrim`, `Fusion:SKSE`, `Fusion:SKSEMissing` | Skyrim Special Edition, SKSE64 |
 | `Fusion:Starfield` | Starfield |
 | `Fusion:FO76` | Fallout 76 |
 | `Fusion:Geck` | Fallout 3, New Vegas and Oblivion |
@@ -60,7 +60,7 @@ They keep their name, the order of their parameters and what they return. A func
 object first: `akActor.IsInAir()` becomes `Fusion:FO76.IsInAir(akActor)`.
 
 Not all of them work. A function Fallout 4 can't do, or that isn't written yet, is a placeholder: your script compiles, and
-the call returns `False`, `0` or `None`. That is most of `Fusion:SKSE` and about a third of `Fusion:FO76`. The
+the call returns `False`, `0` or `None`. That is all of `Fusion:SKSEMissing` and about a third of `Fusion:FO76`. The
 reference lists the placeholders of each script apart.
 
 Some functions of `Fusion:FO76` need another of our mods, such as Fusion Condition or B21 Item Levels. The reference says which.
@@ -68,10 +68,14 @@ Some functions of `Fusion:FO76` need another of our mods, such as Fusion Conditi
 ## Settings
 
 In game: pause menu, MOD SETTINGS, Fusion, Papyrus. The file is `Data/F4SE/Plugins/FusionPapyrus.toml`. Every
-setting is off by default and takes effect the next time you start the game.
+setting but "Keep every object change" is off by default, and all take effect the next time you start the game.
 
 * Buffered script reads (`[Fixes] bPapyrusBufferedReads = false`) - Reads each loose script file into memory once instead of
   in many small reads. Files over 64 MiB are read as before.
+* Keep every object change (`[Fixes] bRaiseObjectChangeLimit = true`) - Up to 8192 objects can wait for a script to switch them
+  on or off, move or delete them. The game forgets every one past 512, and quests and mods then miss objects.
+* Longer script arrays (`[Fixes] bRaiseArrayLimit = true`) - Scripts of every mod can make arrays of up to 4096 entries. The
+  game stops at 128.
 * Limit overflow stack dumps (`[Fixes] bPapyrusStackDumpLimit = false`) - When too many scripts wait, the game writes all of
   them to the Papyrus log. This writes 32 at most.
 * Seconds between overflow dumps (`[Fixes] iPapyrusStackDumpIntervalSeconds = 60`) - With the limit on, how long until it

@@ -1,4 +1,5 @@
 #include "Json.h"
+#include "ScriptPath.h"
 
 #include <toml.hpp>
 
@@ -65,7 +66,7 @@ std::optional<std::string> SafeRelative(std::string_view file)
         if (segment.empty() || segment.back() == '.' || segment.back() == ' ' || segment.front() == ' ') return std::nullopt;
         at = end + 1;
     }
-    if (!EndsWithI(out, ".json") && !EndsWithI(out, ".toml")) return std::nullopt;
+    if ((!EndsWithI(out, ".json") && !EndsWithI(out, ".toml")) || !ScriptPath(out)) return std::nullopt;
     return out;
 }
 
@@ -225,7 +226,7 @@ std::string Documents::Key(const std::string& safe)
 Documents::Doc Documents::ReadFile(const std::string& safe) const
 {
     Doc doc;
-    doc.file = root_ / fs::path(safe);
+    doc.file = root_ / *ScriptPath(safe);
     doc.readOnly = IsToml(safe);
     std::error_code ec;
     if (!fs::is_regular_file(doc.file, ec)) return doc;  // a new file
@@ -333,6 +334,6 @@ bool Documents::Exists(std::string_view file) const
 {
     const auto safe = SafeRelative(file);
     std::error_code ec;
-    return safe && fs::is_regular_file(root_ / fs::path(*safe), ec);
+    return safe && fs::is_regular_file(root_ / *ScriptPath(*safe), ec);
 }
 }

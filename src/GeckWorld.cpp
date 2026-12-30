@@ -39,8 +39,12 @@ std::string TexturePath(std::string_view current, std::string_view texture)
     if (prefixed) current.remove_prefix(kTextures.size());
     if (StartsWith(texture, kTextures)) texture.remove_prefix(kTextures.size());
     std::string path{ texture };
-    for (const std::string_view game : { "fnv\\", "fo3\\" }) {
-        if (StartsWith(current, game) && !StartsWith(texture, game)) path.insert(0, game);
+    // The material files write "fnv/", scripts and models "fnv\\".
+    const auto inFolder = [](std::string_view text, std::string_view game) {
+        return StartsWith(text, game) && text.size() > game.size() && (text[game.size()] == '\\' || text[game.size()] == '/');
+    };
+    for (const std::string_view game : { "fnv", "fo3" }) {
+        if (inFolder(current, game) && !inFolder(texture, game)) path.insert(0, std::string{ game } + '\\');
     }
     if (prefixed) path.insert(0, kTextures);
     if (path.size() < 4 || _stricmp(path.c_str() + path.size() - 4, ".dds") != 0) path += ".dds";
@@ -48,7 +52,7 @@ std::string TexturePath(std::string_view current, std::string_view texture)
 }
 
 // Effect shaders (securitron face screens) have one base texture on the material, loaded through a texture set.
-void SwapEffectTexture(RE::BSEffectShaderProperty& property, std::string_view texture)
+void SwapEffectTexture(RE::BSGeometry& shape, RE::BSEffectShaderProperty& property, std::string_view texture)
 {
     property.SetMaterial(property.material, true);
     auto* material = static_cast<RE::BSEffectShaderMaterial*>(property.material);
@@ -57,10 +61,15 @@ void SwapEffectTexture(RE::BSEffectShaderProperty& property, std::string_view te
     const auto path = TexturePath(material->sourceTexturePath.c_str() ? material->sourceTexturePath.c_str() : "", texture);
     set->textureNames[0] = path;
     RE::NiPointer<RE::NiTexture> loaded;
-    set->GetTexture(RE::BSShaderProperty::TextureTypeEnum::kBase, &loaded, true);
+    // MSVC lays overloaded virtuals out in reverse, so a plain GetTexture call reaches the prefetched-handle overload,
+    // which reads the texture type as a pointer.
+    using GetTextureFn = void (*)(RE::BSShaderTextureSet*, RE::BSShaderProperty::TextureTypeEnum, RE::NiPointer<RE::NiTexture>*, bool);
+    constexpr std::size_t kGetTexture = 0x2B;
+    (*reinterpret_cast<GetTextureFn**>(set.get()))[kGetTexture](set.get(), RE::BSShaderProperty::TextureTypeEnum::kBase, &loaded, true);
     if (!loaded) return;
     material->baseTexture = loaded;
     material->sourceTexturePath = path;
+    RE::BSShaderUtil::ClearRenderPasses(&shape);
 }
 
 void SwapTextureOnShape(RE::BSGeometry& shape, std::uint32_t slot, std::string_view texture)
@@ -68,7 +77,7 @@ void SwapTextureOnShape(RE::BSGeometry& shape, std::uint32_t slot, std::string_v
     auto* shader = shape.properties[1] ? netimmerse_cast<RE::BSShaderProperty*>(shape.properties[1].get()) : nullptr;
     if (!shader || !shader->material) return;
     if (auto* effect = netimmerse_cast<RE::BSEffectShaderProperty*>(shader)) {
-        if (slot == 0) SwapEffectTexture(*effect, texture);
+        if (slot == 0) SwapEffectTexture(shape, *effect, texture);
         return;
     }
     auto* property = netimmerse_cast<RE::BSLightingShaderProperty*>(shader);
@@ -85,6 +94,8 @@ void SwapTextureOnShape(RE::BSGeometry& shape, std::uint32_t slot, std::string_v
     set->textureNames[slot] = path;
     material->textureSet.reset(set);
     material->OnLoadTextureSet(set);
+    // The passes built for the old picture hold it in their recorded draw commands.
+    RE::BSShaderUtil::ClearRenderPasses(&shape);
 }
 
 // Gamebryo names a split mesh's shapes "Block:0", so the script's whole text can be the shape's name.

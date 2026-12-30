@@ -99,7 +99,7 @@ inline bool AuxSet(store::Store& a_store, const VarName& a_name, FormID a_owner,
 {
     if (!a_owner) return false;
     if (const auto* s = std::get_if<std::string>(&a_value); s && s->size() > store::kMaxStringBytes) return false;
-    return a_store.Edit(AuxScope(a_name, a_owner), [&](store::Bucket& b) {
+    return a_store.Edit(AuxScope(a_name, a_owner), { &a_value, 1 }, [&](store::Bucket& b) {
         auto it = b.find(a_name.key);
         if (it == b.end()) {
             if (a_index > 0 || b.size() >= store::kMaxKeys) return false;
@@ -129,7 +129,7 @@ inline std::int32_t AuxErase(store::Store& a_store, const VarName& a_name, FormI
         a_store.Remove(AuxScope(a_name, a_owner), a_name.key);
         return -1;
     }
-    return a_store.Edit(AuxScope(a_name, a_owner), [&](store::Bucket& b) -> std::int32_t {
+    return a_store.Edit(AuxScope(a_name, a_owner), {}, [&](store::Bucket& b) -> std::int32_t {
         const auto it = b.find(a_name.key);
         auto* list = it == b.end() ? nullptr : std::get_if<List>(&it->second);
         if (!list || a_index >= static_cast<std::int32_t>(list->size())) return -1;
@@ -150,7 +150,7 @@ inline std::int32_t AuxAssign(store::Store& a_store, const VarName& a_name, Form
 {
     if (!a_owner || a_values.empty() || a_values.size() > store::kMaxElements) return 0;
     const auto count = static_cast<std::int32_t>(a_values.size());
-    const bool ok = a_store.Edit(AuxScope(a_name, a_owner), [&](store::Bucket& b) {
+    const bool ok = a_store.Edit(AuxScope(a_name, a_owner), a_values, [&](store::Bucket& b) {
         if (!b.contains(a_name.key) && b.size() >= store::kMaxKeys) return false;
         b.insert_or_assign(a_name.key, store::Entry{ std::move(a_values) });
         return true;
@@ -175,7 +175,7 @@ inline std::vector<std::pair<std::string, List>> AuxAll(const store::Store& a_st
 inline void AuxEraseAll(store::Store& a_store, std::int32_t a_type, FormID a_owner)
 {
     if (!a_owner) return;
-    a_store.Edit({ kAuxMod, a_owner, TypeSession(a_type) }, [&](store::Bucket& b) {
+    a_store.Edit({ kAuxMod, a_owner, TypeSession(a_type) }, {}, [&](store::Bucket& b) {
         std::erase_if(b, [&](const auto& kv) { return IsPublic(kv.first) == TypePublic(a_type); });
     });
 }
@@ -414,37 +414,34 @@ inline std::string RegexReplace(const std::string& a_text, std::string_view a_re
 }
 
 // ---------------------------------------------------------------------------------------------------------
-// NIF block rotation: Euler angles in degrees, X then Y then Z (Gamebryo's FromEulerAnglesXYZ order).
-// shortcut: the axis order/sign convention is checked by round trip only, not against JIP in game; verify when a
-// converted mod's rotated nodes look wrong.
+// NIF block rotation as JIP LN NVSE 57.30 does it: matrices in New Vegas's layout (a block's axes in the columns),
+// angles in degrees, matrix = (Rz * Ry * Rx) transposed.
 // ---------------------------------------------------------------------------------------------------------
 
 using Mat3 = std::array<std::array<float, 3>, 3>;
 inline constexpr double kDegToRad = 3.14159265358979323846 / 180.0;
 
-inline Mat3 FromEulerXYZ(float a_x, float a_y, float a_z)
+inline Mat3 FromEuler(float a_x, float a_y, float a_z)
 {
     const double x = a_x * kDegToRad, y = a_y * kDegToRad, z = a_z * kDegToRad;
     const double cx = std::cos(x), sx = std::sin(x), cy = std::cos(y), sy = std::sin(y), cz = std::cos(z), sz = std::sin(z);
-    // Rx * Ry * Rz
-    return { { { float(cy * cz), float(-cy * sz), float(sy) },
-        { float(sx * sy * cz + cx * sz), float(-sx * sy * sz + cx * cz), float(-sx * cy) },
-        { float(-cx * sy * cz + sx * sz), float(cx * sy * sz + sx * cz), float(cx * cy) } } };
+    return { { { float(cy * cz), float(cy * sz), float(-sy) },
+        { float(sx * sy * cz - cx * sz), float(sx * sy * sz + cx * cz), float(sx * cy) },
+        { float(cx * sy * cz + sx * sz), float(cx * sy * sz - sx * cz), float(cx * cy) } } };
 }
 
-inline std::array<float, 3> ToEulerXYZ(const Mat3& m)
+inline std::array<float, 3> ToEuler(const Mat3& m)
 {
-    const double sy = std::clamp(static_cast<double>(m[0][2]), -1.0, 1.0);
-    const double y = std::asin(sy);
+    const double sy = std::clamp(-static_cast<double>(m[0][2]), -1.0, 1.0);
     double x, z;
     if (std::abs(sy) < 0.99999) {
-        x = std::atan2(-m[1][2], m[2][2]);
-        z = std::atan2(-m[0][1], m[0][0]);
+        x = std::atan2(m[1][2], m[2][2]);
+        z = std::atan2(m[0][1], m[0][0]);
     } else {
-        x = std::atan2(m[2][1], m[1][1]);
+        x = std::atan2(sy > 0.0 ? m[1][0] : -m[1][0], m[1][1]);
         z = 0.0;
     }
-    return { float(x / kDegToRad), float(y / kDegToRad), float(z / kDegToRad) };
+    return { float(x / kDegToRad), float(std::asin(sy) / kDegToRad), float(z / kDegToRad) };
 }
 
 inline Mat3 Mul(const Mat3& a, const Mat3& b)

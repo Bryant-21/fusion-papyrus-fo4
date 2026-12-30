@@ -3,6 +3,7 @@
 #include "Skyrim.h"
 #include "SkyrimPure.h"
 #include "GameIDs.h"
+#include "fusionframework/Config.h"
 #include "fusionframework/tes/ProgressionAPI.h"
 
 #include <REX/W32/OLE32.h>
@@ -313,7 +314,7 @@ void AddAchievement(Global, std::int32_t a_id)
     std::ofstream out{ file, std::ios::app };
     out << a_id << '\n';
     if (out) spdlog::info("Fusion:Skyrim: achievement {} unlocked", a_id);
-    else spdlog::error("Fusion:Skyrim: achievement {} not written to {}", a_id, file.string());
+    else spdlog::error("Fusion:Skyrim: achievement {} not written to {}", a_id, fusionframework::config::Utf8(file));
 }
 
 // ---- co-save -------------------------------------------------------------------------------------------------------

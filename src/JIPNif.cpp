@@ -119,18 +119,19 @@ void Refresh(RE::NiAVObject* a_object)
     a_object->UpdateDownwardPass(data, 0);
 }
 
+// FO4 keeps a node's axes in the rows of its rotation, New Vegas in the columns.
 Mat3 ToMat(const RE::NiMatrix3& m)
 {
-    return { { { m.entry[0].x, m.entry[0].y, m.entry[0].z }, { m.entry[1].x, m.entry[1].y, m.entry[1].z }, { m.entry[2].x, m.entry[2].y, m.entry[2].z } } };
+    return { { { m.entry[0].x, m.entry[1].x, m.entry[2].x }, { m.entry[0].y, m.entry[1].y, m.entry[2].y }, { m.entry[0].z, m.entry[1].z, m.entry[2].z } } };
 }
 
 RE::NiMatrix3 FromMat(const Mat3& m)
 {
     RE::NiMatrix3 r = RE::NiMatrix3::IDENTITY;
     for (int i = 0; i < 3; ++i) {
-        r.entry[i].x = m[i][0];
-        r.entry[i].y = m[i][1];
-        r.entry[i].z = m[i][2];
+        r.entry[i].x = m[0][i];
+        r.entry[i].y = m[1][i];
+        r.entry[i].z = m[2][i];
     }
     return r;
 }
@@ -482,14 +483,14 @@ bool Register(RE::BSScript::IVirtualMachine* a_vm)
         if (!b) return 0;
         auto m = ToMat((a_mode & 1) ? b->world.rotate : b->local.rotate);
         if (a_mode & 2) m = jip::pure::Transpose(m);
-        const auto e = jip::pure::ToEulerXYZ(m);
+        const auto e = jip::pure::ToEuler(m);
         return Floats(e[0], e[1], e[2]);
     });
     vm.BindNativeMethod(kScript, "SetNifBlockRotation", +[](Global, RE::TESObjectREFR* a_ref, S a_block, float a_x, float a_y, float a_z, std::int32_t a_transform, std::int32_t a_pcModel) {
         const auto* b = a_block.empty() ? nullptr : Block(a_ref, a_block, a_pcModel);
         if (!b || a_transform < 0 || a_transform > 3) return;  // modes 4/5 (world-relative, look-at) are not supported
-        const auto r = jip::pure::FromEulerXYZ(a_x, a_y, a_z);
-        const auto m = a_transform == 1 ? jip::pure::Mul(ToMat(b->local.rotate), r) : a_transform == 0 ? r : jip::pure::Transpose(r);
+        const auto r = jip::pure::FromEuler(a_x, a_y, a_z);
+        const auto m = a_transform == 1 ? jip::pure::Mul(ToMat(b->local.rotate), jip::pure::Transpose(r)) : a_transform == 0 ? r : jip::pure::Transpose(r);
         Edit e{ Op::kRotate, {}, a_block };
         for (int i = 0; i < 9; ++i) e.v[i] = m[i / 3][i % 3];
         Edit1(a_ref, a_pcModel, std::move(e));

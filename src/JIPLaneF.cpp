@@ -7,7 +7,8 @@
 #include "NVSE.h"
 #include "NVSEPure.h"
 
-#include <MinHook.h>
+#include "fusionframework/Hooks.h"
+
 #include <xinput.h>
 
 #include <mutex>
@@ -50,15 +51,8 @@ bool GetSoundHandleHook(RE::BSAudioManager* a_manager, RE::BSSoundHandle& a_hand
 
 void InstallSoundHook()
 {
-    const auto initialized = MH_Initialize();
-    if (initialized != MH_OK && initialized != MH_ERROR_ALREADY_INITIALIZED) {
-        spdlog::error("Fusion:JIP StopSound: MinHook initialize failed ({})", MH_StatusToString(initialized));
-        return;
-    }
-    auto* target = reinterpret_cast<void*>(REL::Relocation<std::uintptr_t>{ RE::ID::BSAudioManager::GetSoundHandle }.address());
-    auto status = MH_CreateHook(target, reinterpret_cast<void*>(&GetSoundHandleHook), reinterpret_cast<void**>(&g_getSoundHandle));
-    if (status == MH_OK) status = MH_EnableHook(target);
-    if (status != MH_OK) spdlog::error("Fusion:JIP StopSound: GetSoundHandle hook failed ({})", MH_StatusToString(status));
+    fusionframework::hooks::Install({ RE::ID::BSAudioManager::GetSoundHandle, reinterpret_cast<void*>(&GetSoundHandleHook),
+        reinterpret_cast<void**>(&g_getSoundHandle) }, "Fusion:JIP StopSound");
 }
 
 std::int32_t StopSound(RE::BGSSoundDescriptorForm* a_sound)

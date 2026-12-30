@@ -66,8 +66,12 @@ namespace fusionpapyrus::settingspage
                 const auto s = settings::Read(settings::Toml().Load());
                 w::Muted(i18n::Text("Every switch takes effect on the next game launch.").c_str());
                 w::Heading(i18n::Text("Engine fixes").c_str());
+                Toggle(s.raiseObjectChangeLimit, "Fixes", "bRaiseObjectChangeLimit", i18n::Text("Keep every object change"),
+                    i18n::Text("Up to 8192 objects can wait for a script to switch them on or off, move or delete them. The game forgets every one past 512."));
                 Toggle(s.papyrusBufferedReads, "Fixes", "bPapyrusBufferedReads", i18n::Text("Buffered script reads"),
                     i18n::Text("Reads each loose script file into memory once instead of in many small reads. Files over 64 MiB are read as before."));
+                Toggle(s.raiseArrayLimit, "Fixes", "bRaiseArrayLimit", i18n::Text("Longer script arrays"),
+                    i18n::Text("Scripts of every mod can make arrays of up to 4096 entries. The game stops at 128."));
                 Toggle(s.papyrusStackDumpLimit, "Fixes", "bPapyrusStackDumpLimit", i18n::Text("Limit overflow stack dumps"),
                     i18n::Text("When too many scripts wait, the game writes all of them to the Papyrus log. This writes 32 at most."));
                 if (s.papyrusStackDumpLimit)

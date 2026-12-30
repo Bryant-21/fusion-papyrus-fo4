@@ -49,7 +49,7 @@ EndFunction
 Bool Function MoveToFurniture(Actor akSelf, ObjectReference akTargetFurniture) Global
 {Moves the actor to the furniture, then snaps it into use.}
     akSelf.MoveTo(akTargetFurniture)
-    Return akSelf.SnapIntoInteraction(akTargetFurniture)
+    Return SnapIntoInteraction(akSelf, akTargetFurniture)
 EndFunction
 
 Function OpenInventory(Actor akSelf, Bool abForceOpen = false, Form akFilter = None, Bool abIncludeOnlyFromFilter = true) Global
@@ -93,6 +93,14 @@ EndFunction
 
 Function SheatheWeapon(Actor akSelf) Native Global
 {Sheathes the drawn weapon.}
+
+Bool Function SnapIntoInteraction(Actor akSelf, ObjectReference akTarget) Global
+{Fallout 4 SnapIntoInteraction. The player changes to third person first: Fallout 4 waits for the furniture animations of the body in view, and the first-person body has none for most furniture.}
+    If akSelf == Game.GetPlayer()
+        Game.ForceThirdPerson()
+    EndIf
+    Return akSelf.SnapIntoInteraction(akTarget)
+EndFunction
 
 Bool Function StartCombat(Actor akSelf, ObjectReference akTarget, Bool abPreferredTarget = false) Global
 {Fallout 4 StartCombat, which takes an Actor: returns False (and does nothing) when akTarget is not an actor.}
@@ -898,6 +906,16 @@ ObjectReference Function PlaceLockedRefKeyAtMe(ObjectReference akSelf, ObjectRef
         Return None
     EndIf
     Return akSelf.PlaceAtMe(lockKey, aiCount, abForcePersist, abInitiallyDisabled, abDeleteWhenAble)
+EndFunction
+
+Bool Function PlayAnimation(ObjectReference akSelf, String asAnimation) Global
+{Fallout 4 PlayAnimation reaches behavior graphs only. A converted model has none and carries its graph's clips as NIF controller sequences named by event.}
+    Return akSelf.PlayAnimation(asAnimation) || akSelf.PlayGamebryoAnimation(asAnimation, True)
+EndFunction
+
+Bool Function PlayAnimationAndWait(ObjectReference akSelf, String asAnimation, String asEventName) Global
+{See PlayAnimation. A NIF controller sequence plays without the wait: it sends no event when it ends.}
+    Return akSelf.PlayAnimationAndWait(asAnimation, asEventName) || akSelf.PlayGamebryoAnimation(asAnimation, True)
 EndFunction
 
 Function RemoveAllItems(ObjectReference akSelf, ObjectReference akTransferTo = None, Bool abKeepOwnership = false, Bool abRespectTargetCapacity = false) Global

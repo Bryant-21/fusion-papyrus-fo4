@@ -181,13 +181,13 @@ namespace fusionpapyrus::gamemode
             }
         }
 
-        // The source games' race menu stops the game; Fallout 4's does not. Not UI::GetMenuOpen: this runs on every script
+        // The source games' race menu and talks stop the game; Fallout 4's do not. Not UI::GetMenuOpen: this runs on every script
         // update, and the reference it takes can leave the menu's count one too high, so the menu closes without being
         // destroyed and keeps the player's controls.
         bool InMenuMode()
         {
-            static const RE::BSFixedString looksMenu("LooksMenu");
-            return RE::Main::GetSingleton()->inMenuMode || fusionui::fo4::menurefs::IsOpen(looksMenu);
+            static const RE::BSFixedString looksMenu("LooksMenu"), dialogueMenu("DialogueMenu");
+            return RE::Main::GetSingleton()->inMenuMode || fusionui::fo4::menurefs::IsOpen(looksMenu) || fusionui::fo4::menurefs::IsOpen(dialogueMenu);
         }
 
         void Update(RE::GameVM* vm)
@@ -209,11 +209,37 @@ namespace fusionpapyrus::gamemode
             return gameModeClock.Read();
         }
 
-        bool CanRunGameMode(std::monostate)
+        RE::TESObjectREFR* CallingReference(std::uint32_t stackID)
+        {
+            auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+            if (!vm) return nullptr;
+            RE::BSAutoLock guard{ vm->runningStacksLock };
+            const auto stack = vm->allRunningStacks.find(stackID);
+            if (stack == vm->allRunningStacks.end() || !stack->second) return nullptr;
+            for (const auto* frame = stack->second->top; frame; frame = frame->previousFrame) {
+                const auto* function = frame->owningFunction.get();
+                if (!function || function->GetIsNative()) continue;
+                const auto object = frame->self.is<RE::BSScript::Object>() ? RE::BSScript::get<RE::BSScript::Object>(frame->self) : nullptr;
+                return object ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(static_cast<RE::TESFormID>(object->GetHandle())) : nullptr;
+            }
+            return nullptr;
+        }
+
+        // Fallout 4 keeps the 3D of the place the player came from through a door. The source games run no script there:
+        // the Strip's street events moved Vulpes Inculta into the Tops' suite.
+        bool LeftBehind(const RE::TESObjectREFR* ref)
+        {
+            const auto* player = RE::PlayerCharacter::GetSingleton();
+            const auto* own = ref ? ref->parentCell : nullptr;
+            const auto* here = player ? player->parentCell : nullptr;
+            return own && here && own != here && (own->IsInterior() || here->IsInterior());
+        }
+
+        bool CanRunGameMode(RE::BSScript::IVirtualMachine&, std::uint32_t stackID, std::monostate)
         {
             const auto* vm = RE::GameVM::GetSingleton();
             const auto* main = RE::Main::GetSingleton();
-            return vm && main && RE::Main::QGameSystemsShouldUpdate() && !vm->IsVMFrozen() && !InMenuMode();
+            return vm && main && RE::Main::QGameSystemsShouldUpdate() && !vm->IsVMFrozen() && !InMenuMode() && !LeftBehind(CallingReference(stackID));
         }
     }
 

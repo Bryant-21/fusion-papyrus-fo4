@@ -9,6 +9,7 @@
 #include "fusionframework/Task.h"
 #include "fusionui/fo4/MenuRefs.h"
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <mutex>
@@ -60,6 +61,37 @@ std::vector<pure::Latch> latches;
 // Actors running a latched force greet, by FormID.
 std::unordered_map<RE::TESFormID, pure::Nudge> greeters;
 
+// Actors in the talk their force greet opened. Read on the actor update threads.
+std::mutex holdsLock;
+std::unordered_map<RE::TESFormID, pure::Hold> holds;
+std::atomic_bool anyHolds{};
+
+void Hold(RE::TESFormID a_speaker)
+{
+    const std::scoped_lock guard(holdsLock);
+    holds[a_speaker] = {};
+    anyHolds = true;
+}
+
+void TickHolds(bool a_menu)
+{
+    std::vector<RE::TESFormID> over;
+    {
+        const std::scoped_lock guard(holdsLock);
+        std::erase_if(holds, [&](auto& a_hold) {
+            auto* actor = RE::TESForm::GetFormByID<RE::Actor>(a_hold.first);
+            const bool loaded = actor && actor->Get3D() && !actor->IsDisabled() && !actor->IsDead(false);
+            if (!pure::Over(a_hold.second, loaded, a_menu, loaded && actor->IsTalking())) return false;
+            if (loaded) over.push_back(a_hold.first);
+            return true;
+        });
+        anyHolds = !holds.empty();
+    }
+    for (const auto id : over) {
+        if (auto* actor = RE::TESForm::GetFormByID<RE::Actor>(id)) Reevaluate(actor);
+    }
+}
+
 void Spend(RE::Actor* a_speaker, const RE::TESPackage* a_package, RE::TESGlobal* a_latch)
 {
     a_latch->value = 1.0F;
@@ -84,7 +116,12 @@ public:
         const auto* info = RE::TESForm::GetFormByID<RE::TESTopicInfo>(a_event.topicInfoFormID);
         if (!speaker || !info || !info->parentTopic || info->parentTopic->data.subtype != kGreetingSubtype) return RE::BSEventNotifyControl::kContinue;
         const auto* package = CurrentPackage(speaker);
-        if (auto* latch = LatchOf(package); latch && latch->value == 0.0F) Spend(speaker, package, latch);
+        auto* latch = LatchOf(package);
+        if (!latch || latch->value != 0.0F) return RE::BSEventNotifyControl::kContinue;
+        Hold(speaker->GetFormID());
+        // A greeting said only once leaves the next one due, as General Oliver's two talks at the Legate's camp.
+        const bool once = info->data.flags.any(RE::TOPIC_INFO_DATA::TOPIC_INFO_FLAGS::kSayOnce);
+        if (!once || (package->data.packFlags & kOncePerDay) != 0) Spend(speaker, package, latch);
         return RE::BSEventNotifyControl::kContinue;
     }
 };
@@ -109,6 +146,7 @@ PackageSink packageSink;
 
 bool Busy()
 {
+    if (anyHolds) return true;
     const std::scoped_lock guard(lock);
     return !latches.empty() || !greeters.empty();
 }
@@ -131,6 +169,7 @@ void Tick()
     auto* player = RE::PlayerCharacter::GetSingleton();
     if (!player) return;
     const bool menu = DialogueMenuOpen();
+    TickHolds(menu);
     const auto today = Today();
     std::vector<pure::Latch> cleared;
     std::vector<RE::TESFormID> nudged;
@@ -193,10 +232,22 @@ bool LoadRecord(const F4SE::SerializationInterface* a_serialization, std::uint32
 
 void Revert()
 {
+    {
+        const std::scoped_lock guard(holdsLock);
+        holds.clear();
+        anyHolds = false;
+    }
     const std::scoped_lock guard(lock);
     latches.clear();
     greeters.clear();
 }
+}
+
+bool Holds(const RE::Actor* a_actor)
+{
+    if (!anyHolds) return false;
+    const std::scoped_lock guard(holdsLock);
+    return holds.contains(a_actor->GetFormID());
 }
 
 void Load()

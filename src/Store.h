@@ -6,9 +6,12 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
+#include <unordered_map>
 #include <variant>
 #include <vector>
 
@@ -87,11 +90,13 @@ public:
 
     // Raw access for callers that need more than the typed calls (NVSE arrays): `f(Bucket&)` / `f(const Bucket*)`
     // runs under the store lock. Do not call other Store members from inside `f` (the lock is not recursive); the
-    // limits are the caller's to keep. Edit creates the bucket; empty buckets are dropped afterwards.
+    // limits are the caller's to keep. Edit creates the bucket; empty buckets are dropped afterwards. `written` is every
+    // value `f` stores: ForgetForm finds the forms among them by it.
     template <class F>
-    decltype(auto) Edit(const Scope& s, F&& f)
+    decltype(auto) Edit(const Scope& s, std::span<const Value> written, F&& f)
     {
         const std::scoped_lock lock(mutex_);
+        for (const auto& v : written) Note(s, v);
         struct Tidy {
             Store& self;
             const Scope& s;
@@ -119,18 +124,22 @@ public:
 private:
     using OwnerMap = std::map<FormID, Bucket>;
     using Mods = std::map<std::string, OwnerMap, ILess>;
+    using Place = std::tuple<std::string, FormID, bool>;  // Scope with its own copy of the mod name
 
     Mods& Root(bool session) { return session ? session_ : persistent_; }
     const Mods& Root(bool session) const { return session ? session_ : persistent_; }
     const Bucket* Find(const Scope& s) const;
     Bucket& BucketFor(const Scope& s);
     void DropIfEmpty(const Scope& s);
+    void Note(const Scope& s, const Value& v);
     const Entry* FindEntry(const Scope& s, std::string_view key) const;
     template <class T>
     T* Container(const Scope& s, std::string_view key, bool create);
 
     mutable std::mutex mutex_;
     Mods persistent_, session_;
+    // Where each created form was ever stored as a value. A place may no longer name the form; none is missing.
+    std::unordered_map<FormID, std::set<Place>> named_;
 };
 
 Store& Get();  // the plugin's store (the one the co-save writes)

@@ -18,6 +18,7 @@
 // --- NVSE section ---
 #include "NVSE.h"
 #include "fusionframework/CoSave.h"
+#include "fusionframework/Log.h"
 // --- end NVSE section ---
 #include "Serialization.h"
 // ---- Fusion:Store / Fusion:Json ----
@@ -54,6 +55,8 @@
 // ---- end FNV menu tiles ----
 #include "Settings.h"
 #include "fusionframework/Translations.h"
+#include "fixes/ArrayLimit.h"
+#include "fixes/ObjectQueues.h"
 #include "fixes/PapyrusBufferedReads.h"
 #include "fixes/PapyrusStackDumpLimit.h"
 #include "fixes/VmLocks.h"
@@ -69,6 +72,7 @@
 #include "LaneF.h"
 #include "LaneAM.h"
 #include "Titans.h"
+#include "TriggerLeave.h"
 #include "JIPGunWobble.h"
 #include "JIPForms.h"
 // ---- NVSE / JIP event handlers ----
@@ -96,10 +100,14 @@ void InstallEngineFixes()
 void OnMessage(F4SE::MessagingInterface::Message* a_message)
 {
     if (a_message->type == F4SE::MessagingInterface::kPostLoad) fusionpapyrus::settingspage::Register();
+    if (a_message->type == F4SE::MessagingInterface::kPostLoad)
+        fusionpapyrus::fixes::arraylimit::Install(fusionpapyrus::settings::Read(fusionpapyrus::settings::Toml().Load()).raiseArrayLimit);
     if (a_message->type == F4SE::MessagingInterface::kPostLoad) fusionpapyrus::starfield::systems::Connect();
     if (a_message->type == F4SE::MessagingInterface::kPostLoad) fusionpapyrus::skyrim::cart::Connect();
     if (a_message->type == F4SE::MessagingInterface::kGameDataReady) fusionframework::translations::Load("FusionPapyrus");
     if (a_message->type == F4SE::MessagingInterface::kGameDataReady) fusionpapyrus::fixes::vmlocks::OnGameDataReady();
+    if (a_message->type == F4SE::MessagingInterface::kGameDataReady && a_message->data)
+        fusionpapyrus::fixes::objectqueues::OnGameDataReady(fusionpapyrus::settings::Read(fusionpapyrus::settings::Toml().Load()).raiseObjectChangeLimit);
     if (a_message->type == F4SE::MessagingInterface::kGameDataReady) fusionpapyrus::skyrim::OnGameDataReady();
     // F4SE keeps only the first listener a plugin registers for a sender, so every module's game-data setup runs here.
     if (a_message->type == F4SE::MessagingInterface::kGameDataReady) fusionpapyrus::geck::OnGameDataReady();
@@ -115,6 +123,7 @@ void OnMessage(F4SE::MessagingInterface::Message* a_message)
         fusionpapyrus::jip::radio::ReapplyStations();
     if (a_message->type == F4SE::MessagingInterface::kPostLoadGame || a_message->type == F4SE::MessagingInterface::kNewGame)
         fusionpapyrus::titans::ReapplyFormEdits();
+    if (a_message->type == F4SE::MessagingInterface::kPostLoadGame) fusionpapyrus::geck::RestoreWeaponUses();
     fusionpapyrus::nvse::events::OnMessage(*a_message);
 }
 
@@ -177,10 +186,10 @@ F4SE_EXPORT bool F4SEAPI F4SEPlugin_Query(const F4SE::QueryInterface* a_f4se, F4
 
 F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 {
-    // CommonLibF4's own logger: My Games/Fallout4/F4SE/FusionPapyrus.log, created here, before anything logs.
     F4SE::InitInfo info{};
-    info.logName = "FusionPapyrus";
+    info.log = false;  // CommonLibF4's own logger closes the game when the Documents folder does not fit the code page
     F4SE::Init(a_f4se, info);
+    fusionframework::log::Init("FusionPapyrus");
     spdlog::info("FusionPapyrus " FUSIONPAPYRUS_VERSION " loaded (runtime {:08X})", a_f4se->RuntimeVersion().pack());
     RunStep("engine fixes", InstallEngineFixes);
     RunStep("EditorID cache", fusionpapyrus::edid::Install);
@@ -208,6 +217,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
     RunStep("Fusion:Geck more", fusionpapyrus::geck::fnvx::Load);
     RunStep("Fusion:Geck world", fusionpapyrus::geck::world::Load);
     RunStep("Fusion:Geck greets", fusionpapyrus::geck::greet::Load);
+    RunStep("trigger leave", fusionpapyrus::triggerleave::Load);
     RunStep("Fusion:Geck AI", fusionpapyrus::geck::ai::Load);
     // string-array: begin
     if (!papyrus || !papyrus->Register(fusionpapyrus::strings::Register)) {
@@ -275,7 +285,6 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
         spdlog::error("Papyrus registration failed; armor, weapon and actor natives unavailable");
     }
     // Session-only flags (JIP keeps them in the live actor), cleared on load / new game
-    RunStep("Fusion:JIP gun wobble", fusionpapyrus::jip::gunwobble::Install);
     if (!papyrus || !papyrus->Register(fusionpapyrus::jip::gunwobble::Register)) {
         spdlog::error("Papyrus registration failed; Fusion:JIP ToggleNoGunWobble unavailable");
     }

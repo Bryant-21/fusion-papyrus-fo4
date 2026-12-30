@@ -7,6 +7,8 @@ inline constexpr auto kScript = "Fusion:Geck";
 void Load();
 // kGameDataReady (from Main's listener): the SetIgnoreCrime, quest-object and knockout hooks and the SayToDone sink.
 void OnGameDataReady();
+// kPostLoadGame: actors that were using a weapon for a script (UseWeapon) go on.
+void RestoreWeaponUses();
 // The interval a converted quest's GameMode timer runs at: SetQuestDelay's value, else a_fallback.
 float QuestDelay(RE::TESQuest* a_quest, float a_fallback);
 // Eval without parameters: Fallout 4's condition function a_function on a_subject.

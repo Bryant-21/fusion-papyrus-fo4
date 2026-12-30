@@ -7,7 +7,9 @@
 #include "kNVSE.h"
 #include "NVSE.h"
 #include "NVSEPure.h"
+#include "ScriptPath.h"
 #include "Store.h"
+#include "fusionframework/Paths.h"
 
 #include <filesystem>
 #include <format>
@@ -174,13 +176,8 @@ ArrayID RefMapStep(const S& a_name, bool a_first)
 // Files
 // ---------------------------------------------------------------------------------------------------------
 
-std::optional<std::filesystem::path> GamePath(const std::optional<S>& a_relative)
-{
-    if (!a_relative) return std::nullopt;
-    std::error_code ec;
-    auto p = std::filesystem::absolute(*a_relative, ec);
-    return ec ? std::nullopt : std::optional{ p };
-}
+// Stays relative: the INI functions take narrow names, and the game's own folder may not fit the code page.
+std::optional<std::filesystem::path> GamePath(const std::optional<S>& a_relative) { return a_relative ? ScriptPath(*a_relative) : std::nullopt; }
 
 std::optional<std::filesystem::path> IniFile(const S& a_file) { return a_file.empty() ? std::nullopt : GamePath(pure::IniPath(a_file)); }
 
@@ -199,14 +196,14 @@ void MakeParentDirs(const std::filesystem::path& a_file)
 S IniRead(const S& a_section, const S& a_key, const std::filesystem::path& a_file)
 {
     std::vector<char> buf(0x4000);
-    const auto n = ::GetPrivateProfileStringA(a_section.c_str(), a_key.c_str(), "", buf.data(), static_cast<DWORD>(buf.size()), a_file.string().c_str());
+    const auto n = ::GetPrivateProfileStringA(a_section.c_str(), a_key.c_str(), "", buf.data(), static_cast<DWORD>(buf.size()), fusionframework::paths::AnsiName(a_file).c_str());
     return S(buf.data(), n);
 }
 
 bool IniWrite(const S& a_section, const char* a_key, const char* a_value, const std::filesystem::path& a_file)
 {
     MakeParentDirs(a_file);
-    return ::WritePrivateProfileStringA(a_section.c_str(), a_key, a_value, a_file.string().c_str()) != 0;
+    return ::WritePrivateProfileStringA(a_section.c_str(), a_key, a_value, fusionframework::paths::AnsiName(a_file).c_str()) != 0;
 }
 
 // Double-NUL-separated list from the profile API (section names, "key=value" lines).
@@ -230,7 +227,7 @@ ArrayID ListFolder(const S& a_folder, const S& a_filter, bool a_folders)
     const auto pattern = GamePath("Data\\" + *dir + "\\" + *filter);
     std::vector<Element> names;
     WIN32_FIND_DATAA data{};
-    if (const auto find = pattern ? ::FindFirstFileA(pattern->string().c_str(), &data) : INVALID_HANDLE_VALUE; find != INVALID_HANDLE_VALUE) {
+    if (const auto find = pattern ? ::FindFirstFileA(fusionframework::paths::AnsiName(*pattern).c_str(), &data) : INVALID_HANDLE_VALUE; find != INVALID_HANDLE_VALUE) {
         do {
             const S name = data.cFileName;
             const bool isFolder = (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
@@ -430,7 +427,7 @@ bool Register(RE::BSScript::IVirtualMachine* a_vm)
         const auto file = IniFile(a_file);
         if (a_section.empty() || !file) return 0;
         std::vector<char> buf(0x10000);
-        const auto n = ::GetPrivateProfileSectionA(a_section.c_str(), buf.data(), static_cast<DWORD>(buf.size()), file->string().c_str());
+        const auto n = ::GetPrivateProfileSectionA(a_section.c_str(), buf.data(), static_cast<DWORD>(buf.size()), fusionframework::paths::AnsiName(*file).c_str());
         std::vector<std::pair<S, Element>> items;
         for (const auto& line : SplitNulList(buf, n)) {
             const auto eq = line.find('=');
@@ -457,13 +454,13 @@ bool Register(RE::BSScript::IVirtualMachine* a_vm)
         }
         lines.push_back('\0');
         MakeParentDirs(*file);
-        return ::WritePrivateProfileSectionA(a_section.c_str(), lines.data(), file->string().c_str()) != 0;
+        return ::WritePrivateProfileSectionA(a_section.c_str(), lines.data(), fusionframework::paths::AnsiName(*file).c_str()) != 0;
     });
     vm.BindNativeMethod(kScript, "GetINISectionNames", +[](Global, S a_file) -> ArrayID {
         const auto file = IniFile(a_file);
         if (!file) return 0;
         std::vector<char> buf(0x4000);
-        const auto n = ::GetPrivateProfileSectionNamesA(buf.data(), static_cast<DWORD>(buf.size()), file->string().c_str());
+        const auto n = ::GetPrivateProfileSectionNamesA(buf.data(), static_cast<DWORD>(buf.size()), fusionframework::paths::AnsiName(*file).c_str());
         std::vector<Element> names;
         for (auto& s : SplitNulList(buf, n)) names.emplace_back(std::move(s));
         return MakeArray(names);

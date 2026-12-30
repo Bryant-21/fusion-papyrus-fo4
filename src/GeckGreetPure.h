@@ -41,6 +41,24 @@ inline bool Cleared(const Latch& a_latch, std::int32_t a_today, const Where& a_w
     return a_where.distance > kClearDistance || (!a_where.sameCell && a_where.interior);
 }
 
+// A greeter keeps its package from the greeting's first line until the talk is over.
+struct Hold
+{
+    std::uint32_t quiet{};
+    std::uint32_t closed{};
+};
+// The dialogue menu opens a moment after a spoken greeting.
+inline constexpr std::uint32_t kQuietTicks = 3;
+// 60 s: an actor whose line's end got lost counts as talking for good.
+inline constexpr std::uint32_t kClosedTicks = 120;
+
+inline bool Over(Hold& a_hold, bool a_loaded, bool a_menu, bool a_talking)
+{
+    a_hold.quiet = a_menu || a_talking ? 0 : a_hold.quiet + 1;
+    a_hold.closed = a_menu ? 0 : a_hold.closed + 1;
+    return !a_loaded || a_hold.quiet >= kQuietTicks || a_hold.closed >= kClosedTicks;
+}
+
 // One run of a greeter's force greet: idle ticks next to the player, and whether it was nudged.
 struct Nudge
 {

@@ -131,10 +131,7 @@ inline bool WithinDepth(std::int32_t a_dx, std::int32_t a_dy, std::int32_t a_dep
 inline float HeadingDelta(float a_heading, float a_dx, float a_dy)
 {
     constexpr float kPi = 3.14159265358979f;
-    float delta = std::atan2(a_dx, a_dy) - a_heading;
-    while (delta > kPi) delta -= 2 * kPi;
-    while (delta < -kPi) delta += 2 * kPi;
-    return std::fabs(delta) * 180.0f / kPi;
+    return std::fabs(std::remainder(std::atan2(a_dx, a_dy) - a_heading, 2 * kPi)) * 180.0f / kPi;
 }
 
 // ---- Gamepad ----------------------------------------------------------------------------------------------------

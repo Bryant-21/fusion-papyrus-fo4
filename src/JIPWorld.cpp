@@ -159,7 +159,9 @@ bool RayOrigin(TESObjectREFR* a_ref, const S& a_node, float a_rotZ, NiPoint3& a_
     NiPoint3 forward;
     if (node) {
         a_from = node->world.translate;
-        forward = node->world.rotate * NiPoint3{ 0.0F, 1.0F, 0.0F };
+        // FO4 keeps a node's local axes in the rows of its rotation, so CommonLib's operator* would turn the wrong way.
+        const auto& y = node->world.rotate.entry[1];
+        forward = { y.x, y.y, y.z };
     } else {
         a_from = a_ref->GetPosition();
         const auto angle = a_ref->data.angle;

@@ -13,6 +13,8 @@ namespace fusionpapyrus::settings
         bool papyrusStackDumpLimit = false;
         std::uint32_t papyrusStackDumpIntervalSeconds = 60;
         bool papyrusBufferedReads = false;
+        bool raiseArrayLimit = true;
+        bool raiseObjectChangeLimit = true;
         bool lockProfiler = false;
         std::uint32_t lockProfilerIntervalSeconds = 10;
         bool spinLockPauseFirst = false;
@@ -29,6 +31,8 @@ namespace fusionpapyrus::settings
         s.papyrusStackDumpLimit = a_doc.GetBool("Fixes", "bPapyrusStackDumpLimit", s.papyrusStackDumpLimit);
         s.papyrusStackDumpIntervalSeconds = Seconds(a_doc, "Fixes", "iPapyrusStackDumpIntervalSeconds", s.papyrusStackDumpIntervalSeconds);
         s.papyrusBufferedReads = a_doc.GetBool("Fixes", "bPapyrusBufferedReads", s.papyrusBufferedReads);
+        s.raiseArrayLimit = a_doc.GetBool("Fixes", "bRaiseArrayLimit", s.raiseArrayLimit);
+        s.raiseObjectChangeLimit = a_doc.GetBool("Fixes", "bRaiseObjectChangeLimit", s.raiseObjectChangeLimit);
         s.lockProfiler = a_doc.GetBool("VM", "bLockProfiler", s.lockProfiler);
         s.lockProfilerIntervalSeconds = Seconds(a_doc, "VM", "iLockProfilerIntervalSeconds", s.lockProfilerIntervalSeconds);
         s.spinLockPauseFirst = a_doc.GetBool("VM", "bSpinLockPauseFirst", s.spinLockPauseFirst);

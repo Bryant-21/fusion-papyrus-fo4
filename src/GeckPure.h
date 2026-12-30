@@ -58,11 +58,14 @@ struct OwedTalk
     static constexpr int kTickMs = 250;
     static constexpr int kMaxAttempts = 3;
     static constexpr int kOpenWait = 8;
+    static constexpr int kQuietTicks = 8;
 
     std::uint32_t gate{};
     int made{};
     int wait{};
+    int quiet{};
     bool apart{};
+    bool said{};
 
     // talking: the player is in this speaker's conversation. Only one that opens after the call counts: a result script
     // of the conversation the player is in owes the next one.
@@ -73,9 +76,19 @@ struct OwedTalk
         return false;
     }
 
+    // FO4 speaks a greeting without choices with no dialogue menu, so Opened never sees that talk: its line starting
+    // settles it. It stays known until the line is over and its result script ran, as scripts repeat the call till then.
+    bool Over(bool speaking)
+    {
+        if (!said) return false;
+        quiet = speaking ? 0 : quiet + 1;
+        return quiet >= kQuietTicks;
+    }
+
     // True: activate the speaker now.
     bool Tick(bool canTalk)
     {
+        if (said) return false;
         if (wait > 0) {
             --wait;
             return false;
@@ -132,6 +145,7 @@ struct ForceGreetRetry
     int talking{};
     int retries{};
     bool queued{ true };
+    bool plain{ false };  // a speaker without answers: said once the package is over
 
     // The player waits as long as FO3 makes the greet wait; the speaker's own line only a while, as FO4's force
     // greet cuts it.
@@ -183,7 +197,11 @@ struct SpokenLine
     // begins, and a repeat before then would cut the line and pick the topic's next Say Once INFO (VCG02SunnyBark).
     bool Start(std::uint32_t newTopic, std::uint32_t newListener)
     {
-        if (state == State::kSaid && topic == newTopic && listener == newListener) return false;
+        if (state == State::kSaid && topic == newTopic && listener == newListener) {
+            // The script may have moved on to a line this speaker has.
+            retries = 0;
+            return false;
+        }
         const bool wait = heardEnd || state == State::kWaiting;
         // The gap already passed since the last line's end counts.
         const int passed = state == State::kIdle ? ticks : 0;

@@ -6,7 +6,8 @@
 #include "JIPActor2Pure.h"
 #include "Store.h"
 
-#include <MinHook.h>
+#include "fusionframework/Hooks.h"
+
 #include <xinput.h>
 
 #include <mutex>
@@ -84,18 +85,8 @@ char StartCombatHook(RE::Actor* a_actor, RE::Actor* a_target, std::intptr_t a_fl
 bool InstallCombatHook()
 {
     std::call_once(g_combatHookOnce, [] {
-        const auto initialized = MH_Initialize();
-        if (initialized != MH_OK && initialized != MH_ERROR_ALREADY_INITIALIZED) {
-            spdlog::error("Fusion:JIP: MinHook initialize failed ({}); SetCombatDisabled does nothing", MH_StatusToString(initialized));
-            return;
-        }
-        auto* target = reinterpret_cast<void*>(REL::Relocation<std::uintptr_t>{ ids::ActorStartCombat }.address());
-        auto status = MH_CreateHook(target, reinterpret_cast<void*>(&StartCombatHook), reinterpret_cast<void**>(&g_startCombat));
-        if (status == MH_OK) status = MH_EnableHook(target);
-        if (status != MH_OK) {
-            g_startCombat = nullptr;
-            spdlog::error("Fusion:JIP: Actor::StartCombat hook failed ({}); SetCombatDisabled does nothing", MH_StatusToString(status));
-        }
+        fusionframework::hooks::Install({ ids::ActorStartCombat, reinterpret_cast<void*>(&StartCombatHook), reinterpret_cast<void**>(&g_startCombat) },
+            "Fusion:JIP SetCombatDisabled");
     });
     return g_startCombat != nullptr;
 }
@@ -121,18 +112,8 @@ char VatsValidHook(const std::uint32_t* a_handle, char a_hostileOnly)
 bool InstallVatsHook()
 {
     std::call_once(g_vatsHookOnce, [] {
-        const auto initialized = MH_Initialize();
-        if (initialized != MH_OK && initialized != MH_ERROR_ALREADY_INITIALIZED) {
-            spdlog::error("Fusion:JIP: MinHook initialize failed ({}); SetVATSTargetable does nothing", MH_StatusToString(initialized));
-            return;
-        }
-        auto* target = reinterpret_cast<void*>(REL::Relocation<std::uintptr_t>{ ids::VATSIsValidTargetActor }.address());
-        auto status = MH_CreateHook(target, reinterpret_cast<void*>(&VatsValidHook), reinterpret_cast<void**>(&g_vatsValid));
-        if (status == MH_OK) status = MH_EnableHook(target);
-        if (status != MH_OK) {
-            g_vatsValid = nullptr;
-            spdlog::error("Fusion:JIP: VATS target hook failed ({}); SetVATSTargetable does nothing", MH_StatusToString(status));
-        }
+        fusionframework::hooks::Install({ ids::VATSIsValidTargetActor, reinterpret_cast<void*>(&VatsValidHook), reinterpret_cast<void**>(&g_vatsValid) },
+            "Fusion:JIP SetVATSTargetable");
     });
     return g_vatsValid != nullptr;
 }

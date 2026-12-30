@@ -4,6 +4,7 @@
 
 #include "NVSE.h"
 #include "NVSEShowOffPure.h"
+#include "ScriptPath.h"
 #include "Titans.h"
 
 // ShowOff NVSE commands converted FNV mods call, as Fusion:NVSE extensions.
@@ -30,12 +31,9 @@ std::optional<std::string> IniValue(const std::string& a_sectionKey, const std::
     const auto key = jip::pure::SplitIniKey(a_sectionKey);
     const auto path = pure::IniPath(a_file);
     if (!key || !path) return std::nullopt;
-    std::error_code ec;
-    const auto file = std::filesystem::absolute(*path, ec);
-    if (ec) return std::nullopt;
     constexpr auto kMissing = "\x01";
     std::vector<char> buf(0x4000);
-    const auto n = ::GetPrivateProfileStringA(key->first.c_str(), key->second.c_str(), kMissing, buf.data(), static_cast<DWORD>(buf.size()), file.string().c_str());
+    const auto n = ::GetPrivateProfileStringA(key->first.c_str(), key->second.c_str(), kMissing, buf.data(), static_cast<DWORD>(buf.size()), path->c_str());
     std::string value(buf.data(), n);
     return value == kMissing ? std::nullopt : std::optional{ value };
 }
@@ -56,7 +54,8 @@ std::string GetINIStringOrDefault(Global, std::string a_sectionKey, std::string 
 bool ClearFileCacheShowOff(Global, std::string a_file, std::int32_t a_mode)
 {
     if (a_mode != 0) return false;
-    const auto path = pure::IniPath(a_file);
+    const auto name = pure::IniPath(a_file);
+    const auto path = name ? ScriptPath(*name) : std::nullopt;
     std::error_code ec;
     return path && std::filesystem::exists(*path, ec);
 }

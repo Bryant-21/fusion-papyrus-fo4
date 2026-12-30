@@ -271,18 +271,19 @@ RE::NiAVObject* Node(RE::TESObjectREFR* a_ref, const RE::BSFixedString& a_node, 
     return root && !a_node.empty() ? root->GetObjectByName(a_node) : nullptr;
 }
 
+// FO4 keeps a node's axes in the rows of its rotation, Skyrim in the columns.
 pure::Matrix ToMatrix(const RE::NiMatrix3& a_m)
 {
     pure::Matrix out{};
     for (std::size_t r = 0; r < 3; ++r)
-        for (std::size_t c = 0; c < 3; ++c) out[r * 3 + c] = a_m.entry[r][c];
+        for (std::size_t c = 0; c < 3; ++c) out[r * 3 + c] = a_m.entry[c][r];
     return out;
 }
 
 void FromMatrix(const pure::Matrix& a_m, RE::NiMatrix3& a_out)
 {
     for (std::size_t r = 0; r < 3; ++r)
-        for (std::size_t c = 0; c < 3; ++c) a_out.entry[r][c] = a_m[r * 3 + c];
+        for (std::size_t c = 0; c < 3; ++c) a_out.entry[c][r] = a_m[r * 3 + c];
 }
 
 std::vector<float> NodeVector(Global, RE::TESObjectREFR* a_ref, RE::BSFixedString a_node, bool a_firstPerson, std::int32_t a_kind)

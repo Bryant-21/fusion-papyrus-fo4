@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <optional>
@@ -17,6 +18,22 @@
 #include <vector>
 
 namespace fusionpapyrus::titans::pure {
+
+// The references of every base form, from one walk over all forms. Creating or deleting any form changes the count.
+// shortcut: a base form swapped by the game itself, or a form created and another deleted, shows after at most a second;
+// drop the index from those events if a mod needs it sooner.
+struct RefIndex
+{
+    using Clock = std::chrono::steady_clock;
+    std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> refsOf;
+    std::size_t formCount = 0;
+    Clock::time_point built{};
+
+    bool Fresh(std::size_t a_formCount, Clock::time_point a_now) const
+    {
+        return formCount && formCount == a_formCount && a_now - built < std::chrono::seconds(1);
+    }
+};
 
 inline char Lower(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
 

@@ -10,6 +10,7 @@
 #include "Titans.h"
 
 #include "fusionframework/Explosions.h"
+#include "fusionframework/FileSize.h"
 #include "fusionframework/Hooks.h"
 
 #include <filesystem>
@@ -193,6 +194,9 @@ void Reload3D(RE::TESObjectREFR* a_ref)
     });
 }
 
+std::mutex refIndexLock;
+pure::RefIndex refIndex;
+
 void ApplyBaseForm(RE::TESObjectREFR& a_ref, RE::TESBoundObject& a_base)
 {
     {
@@ -200,6 +204,10 @@ void ApplyBaseForm(RE::TESObjectREFR& a_ref, RE::TESBoundObject& a_base)
         originalBases.try_emplace(a_ref.GetFormID(), a_ref.GetObjectReference());
     }
     a_ref.SetObjectReference(&a_base);
+    {
+        std::scoped_lock guard(refIndexLock);
+        refIndex = {};
+    }
     Reload3D(&a_ref);
 }
 
@@ -532,22 +540,32 @@ ArrayID GetFormRefs(Global, RE::TESForm* a_base, std::int32_t a_cellOnly)
     auto* cell = player ? player->GetParentCell() : nullptr;
     std::vector<RE::TESForm*> refs;
     const auto keep = [&](RE::TESObjectREFR* ref) { return ref && ref->GetObjectReference() == a_base && !ref->IsDeleted(); };
-    if (a_cellOnly && cell) {
+    if (a_cellOnly) {
+        if (!cell) return FormArray(refs);
         cell->ForEachReference([&](RE::TESObjectREFR* ref) {
             if (keep(ref) && ref->GetParentCell() == cell) refs.push_back(ref);
             return RE::BSContainer::ForEachResult::kContinue;
         });
         return FormArray(refs);
     }
-    const auto& [map, lock] = RE::TESForm::GetAllForms();
-    RE::BSAutoReadLock guard(lock.get());
-    if (!map) return 0;
-    for (const auto& [id, form] : *map) {
-        auto* ref = form ? form->As<RE::TESObjectREFR>() : nullptr;
-        if (!keep(ref)) continue;
-        if (a_cellOnly && ref->GetParentCell() != cell) continue;
-        refs.push_back(ref);
+    std::vector<std::uint32_t> ids;
+    {
+        std::scoped_lock indexGuard(refIndexLock);
+        const auto& [map, lock] = RE::TESForm::GetAllForms();
+        RE::BSAutoReadLock guard(lock.get());
+        if (!map) return 0;
+        const auto now = pure::RefIndex::Clock::now();
+        if (!refIndex.Fresh(map->size(), now)) {
+            refIndex = { {}, map->size(), now };
+            for (const auto& [id, form] : *map) {
+                auto* ref = form ? form->As<RE::TESObjectREFR>() : nullptr;
+                if (const auto* base = ref ? ref->GetObjectReference() : nullptr) refIndex.refsOf[base->GetFormID()].push_back(id);
+            }
+        }
+        if (const auto found = refIndex.refsOf.find(a_base->GetFormID()); found != refIndex.refsOf.end()) ids = found->second;
     }
+    for (const auto id : ids)
+        if (auto* ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(id); keep(ref)) refs.push_back(ref);
     return FormArray(refs);
 }
 
@@ -698,7 +716,7 @@ std::string ResolveMesh(std::string_view a_path)
 {
     const auto candidates = pure::MeshCandidates(a_path);
     for (const auto& candidate : candidates)
-        if (RE::BSResourceNiBinaryStream stream{ ("meshes\\" + candidate).c_str() }; static_cast<bool>(stream)) return candidate;
+        if (fusionframework::files::Size(("meshes\\" + candidate).c_str())) return candidate;
     return candidates.empty() ? std::string() : candidates.back();
 }
 

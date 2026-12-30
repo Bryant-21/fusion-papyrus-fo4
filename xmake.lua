@@ -3,7 +3,7 @@ includes("lib/commonlibf4")
 includes("extern/fusion-framework-fo4/xmake.lua")
 
 set_project("FusionPapyrus")
-local fusionpapyrus_version = "4.0.0"
+local fusionpapyrus_version = "4.1.0"
 set_version(fusionpapyrus_version)
 set_languages("c++23")
 set_encodings("utf-8")

@@ -6,6 +6,10 @@ bPapyrusStackDumpLimit = false
 iPapyrusStackDumpIntervalSeconds = 60
 # Buffer loose PEX files once per open Store; files over 64 MiB retain vanilla reads. Requires restart.
 bPapyrusBufferedReads = false
+# Let new T[n], Add and Insert make arrays of up to 4096 entries in every script; the game stops at 128. Requires restart.
+bRaiseArrayLimit = true
+# Let 8192 object changes (Enable, Disable, MoveTo, AddItem, Delete) wait at once; the game drops every one past 512. Requires restart.
+bRaiseObjectChangeLimit = true
 
 # Experimental, with no proven gain yet, so both are off. They share one hook on the engine's spin lock.
 [VM]

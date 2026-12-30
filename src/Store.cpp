@@ -37,6 +37,8 @@ bool NamesForm(const Value& v, FormID id)
     return form && form->id == id;
 }
 
+bool Created(FormID id) { return (id >> 24) == 0xFF; }
+
 std::optional<std::size_t> Index(std::int32_t index, std::size_t size)
 {
     if (index < 0 || static_cast<std::size_t>(index) >= size) return std::nullopt;
@@ -157,6 +159,11 @@ void Store::DropIfEmpty(const Scope& s)
     if (mod->second.empty()) root.erase(mod);
 }
 
+void Store::Note(const Scope& s, const Value& v)
+{
+    if (const auto* form = std::get_if<FormRef>(&v); form && Created(form->id)) named_[form->id].emplace(s.mod, s.owner, s.session);
+}
+
 const Entry* Store::FindEntry(const Scope& s, std::string_view key) const
 {
     const auto* bucket = Find(s);
@@ -182,6 +189,7 @@ bool Store::Set(const Scope& s, std::string_view key, Value v)
 {
     if (!ValidName(s.mod) || !ValidName(key) || !ValidValue(v)) return false;
     const std::scoped_lock lock(mutex_);
+    Note(s, v);
     auto& bucket = BucketFor(s);
     const auto found = bucket.find(key);
     if (found != bucket.end()) {
@@ -268,6 +276,7 @@ bool Store::ListAdd(const Scope& s, std::string_view key, Value v)
     const std::scoped_lock lock(mutex_);
     auto* list = Container<List>(s, key, true);
     if (!list || list->size() >= kMaxElements) return false;
+    Note(s, v);
     list->push_back(std::move(v));
     return true;
 }
@@ -288,6 +297,7 @@ bool Store::ListSet(const Scope& s, std::string_view key, std::int32_t index, Va
     auto* list = Container<List>(s, key, false);
     const auto at = list ? Index(index, list->size()) : std::nullopt;
     if (!at) return false;
+    Note(s, v);
     (*list)[*at] = std::move(v);
     return true;
 }
@@ -351,6 +361,7 @@ bool Store::MapSet(const Scope& s, std::string_view key, std::string_view mapKey
     const std::scoped_lock lock(mutex_);
     auto* map = Container<StringMap>(s, key, true);
     if (!map) return false;
+    Note(s, v);
     if (const auto found = map->find(mapKey); found != map->end()) {
         found->second = std::move(v);
         return true;
@@ -397,6 +408,7 @@ bool Store::NumMapSet(const Scope& s, std::string_view key, double mapKey, Value
     const std::scoped_lock lock(mutex_);
     auto* map = Container<NumMap>(s, key, true);
     if (!map) return false;
+    Note(s, v);
     if (const auto found = map->find(mapKey); found != map->end()) {
         found->second = std::move(v);
         return true;
@@ -435,25 +447,26 @@ std::vector<double> Store::NumMapKeys(const Scope& s, std::string_view key) cons
 
 void Store::ForgetForm(FormID id)
 {
-    if (id == 0) return;
+    if (!Created(id)) return;
     const std::scoped_lock lock(mutex_);
     for (auto* root : {&persistent_, &session_}) {
-        for (auto mod = root->begin(); mod != root->end();) {
-            mod->second.erase(id);
-            for (auto& [owner, bucket] : mod->second) {
-                std::erase_if(bucket, [&](auto& pair) {
-                    return std::visit([&](auto& x) -> bool {
-                        using T = std::decay_t<decltype(x)>;
-                        if constexpr (std::is_same_v<T, Value>) return NamesForm(x, id);
-                        else if constexpr (std::is_same_v<T, List>) std::erase_if(x, [&](const Value& v) { return NamesForm(v, id); });
-                        else std::erase_if(x, [&](const auto& kv) { return NamesForm(kv.second, id); });
-                        return false;
-                    }, pair.second);
-                });
-            }
-            std::erase_if(mod->second, [](const auto& pair) { return pair.second.empty(); });
-            mod = mod->second.empty() ? root->erase(mod) : std::next(mod);
-        }
+        std::erase_if(*root, [&](auto& mod) { return mod.second.erase(id) && mod.second.empty(); });
+    }
+    const auto named = named_.extract(id);
+    if (!named) return;
+    for (const auto& [mod, owner, session] : named.mapped()) {
+        const Scope s{mod, owner, session};
+        if (!Find(s)) continue;
+        std::erase_if(BucketFor(s), [&](auto& pair) {
+            return std::visit([&](auto& x) -> bool {
+                using T = std::decay_t<decltype(x)>;
+                if constexpr (std::is_same_v<T, Value>) return NamesForm(x, id);
+                else if constexpr (std::is_same_v<T, List>) std::erase_if(x, [&](const Value& v) { return NamesForm(v, id); });
+                else std::erase_if(x, [&](const auto& kv) { return NamesForm(kv.second, id); });
+                return false;
+            }, pair.second);
+        });
+        DropIfEmpty(s);
     }
 }
 
@@ -462,6 +475,7 @@ void Store::Revert()
     const std::scoped_lock lock(mutex_);
     persistent_.clear();
     session_.clear();
+    named_.clear();
 }
 
 std::vector<std::uint8_t> Store::Serialize() const
@@ -565,6 +579,19 @@ bool Store::Deserialize(std::span<const std::uint8_t> bytes, const std::function
     const bool ok = parse();
     const std::scoped_lock lock(mutex_);
     persistent_ = ok ? std::move(loaded) : Mods{};
+    for (const auto& [mod, owners] : persistent_) {
+        for (const auto& [owner, bucket] : owners) {
+            const Scope s{mod, owner, false};
+            for (const auto& [key, entry] : bucket) {
+                std::visit([&](const auto& x) {
+                    using T = std::decay_t<decltype(x)>;
+                    if constexpr (std::is_same_v<T, Value>) Note(s, x);
+                    else if constexpr (std::is_same_v<T, List>) for (const auto& v : x) Note(s, v);
+                    else for (const auto& [k, v] : x) Note(s, v);
+                }, entry);
+            }
+        }
+    }
     return ok;
 }
 

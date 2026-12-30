@@ -4,6 +4,7 @@
 #include "NVSE.h"
 #include "NVSEPure.h"
 #include "JsonArraysPure.h"
+#include "fusionframework/Paths.h"
 #include "fusionpapyrus/Providers.h"
 
 #include <fstream>
@@ -574,8 +575,8 @@ bool Register(RE::BSScript::IVirtualMachine* a_vm)
     vm.BindNativeMethod(kScript, "GetFalloutDirectory", +[](Global) {
         wchar_t path[MAX_PATH]{};
         GetModuleFileNameW(nullptr, path, MAX_PATH);
-        auto dir = std::filesystem::path(path).parent_path().string();
-        return dir + "\\";
+        const auto dir = fusionframework::paths::AnsiName(std::filesystem::path(path).parent_path());
+        return dir.empty() ? dir : dir + "\\";
     });
 
     // Math

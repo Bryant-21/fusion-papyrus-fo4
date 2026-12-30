@@ -3,8 +3,10 @@
 #include "Debug.h"
 #include "DebugPure.h"
 #include "GameIDs.h"
+#include "fusionframework/Config.h"
+#include "fusionframework/Hooks.h"
+#include "fusionframework/Log.h"
 
-#include <MinHook.h>
 #include <REX/W32/OLE32.h>
 #include <REX/W32/SHELL32.h>
 #include <spdlog/sinks/rotating_file_sink.h>
@@ -67,7 +69,7 @@ std::shared_ptr<spdlog::logger> ModLogger(std::string_view a_mod)
     if (g_logDir.empty()) return nullptr;
     try {
         std::filesystem::create_directories(g_logDir);
-        const auto file = (g_logDir / (name + ".log")).string<spdlog::filename_t::value_type>();
+        const auto file = fusionframework::log::OpenableName("Papyrus\\" + name);
         auto logger = std::make_shared<spdlog::logger>(name, std::make_shared<spdlog::sinks::rotating_file_sink_mt>(file, kLogBytes, kLogBackups, true));
         logger->set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%l] %v");
         logger->set_level(spdlog::level::info);
@@ -284,18 +286,9 @@ void PostErrorImplHook(ErrorLogger* a_logger, const RE::BSScript::ICachedErrorMe
 
 bool InstallHooks(IVirtualMachine& a_vm)
 {
-    const auto initialized = MH_Initialize();
-    if (initialized != MH_OK && initialized != MH_ERROR_ALREADY_INITIALIZED) {
-        spdlog::error("Fusion:Debug: MinHook initialize failed ({})", MH_StatusToString(initialized));
+    if (!fusionframework::hooks::Install({ ids::FormatError, reinterpret_cast<void*>(&FormatErrorHook), reinterpret_cast<void**>(&g_formatError) },
+            "Fusion:Debug error capture"))
         return false;
-    }
-    auto* formatError = reinterpret_cast<void*>(REL::Relocation<std::uintptr_t>{ ids::FormatError }.address());
-    auto status = MH_CreateHook(formatError, reinterpret_cast<void*>(&FormatErrorHook), reinterpret_cast<void**>(&g_formatError));
-    if (status == MH_OK) status = MH_EnableHook(formatError);
-    if (status != MH_OK) {
-        spdlog::error("Fusion:Debug: FormatError hook failed ({}); error capture disabled", MH_StatusToString(status));
-        return false;
-    }
     REL::Relocation<std::uintptr_t> vtable{ *reinterpret_cast<std::uintptr_t*>(&a_vm.GetErrorLogger()) };
     g_postErrorImpl = reinterpret_cast<PostErrorImpl_t*>(vtable.write_vfunc(1, &PostErrorImplHook));
     return true;
@@ -524,7 +517,7 @@ bool Register(IVirtualMachine* a_vm)
     vm.BindNativeMethod(kScript, "DumpObject", &DumpObject, fast);
     vm.BindNativeMethod(kScript, "ListStacks", &ListStacks, fast);
 
-    spdlog::info("Fusion:Debug natives bound (logs in {})", g_logDir.string());
+    spdlog::info("Fusion:Debug natives bound (logs in {})", fusionframework::config::Utf8(g_logDir));
     return true;
 }
 }

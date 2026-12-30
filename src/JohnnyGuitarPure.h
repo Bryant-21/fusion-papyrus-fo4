@@ -5,6 +5,8 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include "ScriptPath.h"
+
 #include <Windows.h>
 #include <bcrypt.h>
 
@@ -27,9 +29,9 @@ namespace fusionpapyrus::johnnyguitar::pure {
 inline std::optional<std::filesystem::path> SafeRelativePath(std::string_view a_path)
 {
     if (a_path.empty() || a_path.size() > 260 || a_path.find(':') != std::string_view::npos) return std::nullopt;
-    const std::filesystem::path path(a_path);
-    if (path.has_root_name() || path.has_root_directory()) return std::nullopt;
-    for (const auto& part : path) {
+    const auto path = ScriptPath(a_path);
+    if (!path || path->has_root_name() || path->has_root_directory()) return std::nullopt;
+    for (const auto& part : *path) {
         if (part == "..") return std::nullopt;
     }
     return path;

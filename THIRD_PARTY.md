@@ -13,7 +13,7 @@ listed under "Adapted code".
 | [JIP LN NVSE](https://github.com/jazzisparis/JIP-LN-NVSE) | 57.30, commit `5a30ac4` | GPL-3.0 | `Fusion:JIP` |
 | [JohnnyGuitar NVSE](https://github.com/carxt/JohnnyGuitarNVSE) | commit `c9c5f21` | LGPL-2.1-only | `Fusion:JohnnyGuitar` |
 | [kNVSE](https://github.com/korri123/kNVSE) | commit `6cfd511` | none stated | `Fusion:kNVSE` |
-| [SKSE64](https://skse.silverlock.org/) | 2.3.1 | its own terms | `Fusion:SKSE` |
+| [SKSE64](https://skse.silverlock.org/) | 2.3.1 | its own terms | `Fusion:SKSE`, `Fusion:SKSEMissing` |
 | [SUP NVSE Plugin](https://github.com/TommInfinite/SUP-NVSE-PLUGIN) | 3.20 | none stated | `Fusion:SUP` |
 | [xNVSE](https://github.com/xNVSE/NVSE) | 6.4.9 | none stated | `Fusion:NVSE` |
 

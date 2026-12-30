@@ -2,7 +2,7 @@
 
 Starfield Papyrus functions for Fallout 4 (FusionPapyrus.dll). Only the functions Fallout 4 lacks or changed are here, minus Starfield-only systems (ships, planets, outposts, resources ...) and functions another Fusion namespace already has. Every function keeps its Starfield name, parameter order and return value. A Starfield member function (ObjectReference.X, Quest.X, ...) becomes a global here that takes the object first (akSelf). Native functions need FusionPapyrus.dll; the rest are plain Papyrus. Functions Fallout 4 cannot express are declared so scripts compile, and return a neutral value (False, 0, None).
 
-171 working functions, and 45 that only return a fixed value ([listed at the end](#placeholders)).
+174 working functions, and 45 that only return a fixed value ([listed at the end](#placeholders)).
 
 ## ActiveMagicEffect
 
@@ -29,6 +29,8 @@ Starfield Papyrus functions for Fallout 4 (FusionPapyrus.dll). Only the function
   Overrides the actor's voice type with a random one of the list that matches the actor's sex (Fusion:Starfield.GetSex on the voice type).
 - `SheatheWeapon(Actor akSelf)`  
   Sheathes the drawn weapon.
+- `Bool SnapIntoInteraction(Actor akSelf, ObjectReference akTarget)`  
+  Fallout 4 SnapIntoInteraction. The player changes to third person first: Fallout 4 waits for the furniture animations of the body in view, and the first-person body has none for most furniture.
 - `Bool StartCombat(Actor akSelf, ObjectReference akTarget, Bool abPreferredTarget = false)`  
   Fallout 4 StartCombat, which takes an Actor: returns False (and does nothing) when akTarget is not an actor.
 - `Bool WornCoversBipedSlot(Actor akSelf, Int aiSlot)`  
@@ -238,6 +240,10 @@ Starfield Papyrus functions for Fallout 4 (FusionPapyrus.dll). Only the function
   Places a new actor of the source's leveled base (Fallout 4 cannot copy a live actor's state), then the offset array and alias fill.
 - `ObjectReference PlaceLockedRefKeyAtMe(ObjectReference akSelf, ObjectReference aLockedRef, Int aiCount = 1, Bool abForcePersist = false, Bool abInitiallyDisabled = false, Bool abDeleteWhenAble = true)`  
   Places the key of aLockedRef's lock (InternalLockKey) here; None when the lock has no key.
+- `Bool PlayAnimation(ObjectReference akSelf, String asAnimation)`  
+  Fallout 4 PlayAnimation reaches behavior graphs only. A converted model has none and carries its graph's clips as NIF controller sequences named by event.
+- `Bool PlayAnimationAndWait(ObjectReference akSelf, String asAnimation, String asEventName)`  
+  See PlayAnimation. A NIF controller sequence plays without the wait: it sends no event when it ends.
 - `RemoveAllItems(ObjectReference akSelf, ObjectReference akTransferTo = None, Bool abKeepOwnership = false, Bool abRespectTargetCapacity = false)`  
   Fallout 4 RemoveAllItems; Starfield's abRespectTargetCapacity is ignored.
 - `RemoveAllItemsEx(ObjectReference akSelf, ObjectReference akTransferTo = None, Bool abKeepOwnership = false, Bool abRespectTargetCapacity = false, Bool abSilent = false)`  

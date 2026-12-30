@@ -112,33 +112,28 @@ inline std::int32_t FromHsv(std::int32_t a_argb, Hsv a_hsv)
     return WithChannel(out, 0, byte(b));
 }
 
-// ---- NetImmerse rotations: 3x3 row-major matrices and Euler angles in degrees --------------------------------------
+// ---- NetImmerse rotations: 3x3 matrices row by row in Skyrim's layout (a node's axes in the columns), and SKSE's
+// heading, attitude and bank in degrees ------------------------------------------------------------------------------
 
 using Matrix = std::array<float, 9>;
 
 inline constexpr float kDegrees = 57.29577951308232f;
 
-// R = Rz(z) * Ry(y) * Rx(x): the angles EulerToMatrix rebuilds the matrix from.
+// R = Ry(heading) * Rz(attitude) * Rx(bank): the angles EulerToMatrix rebuilds the matrix from.
 inline std::array<float, 3> MatrixToEuler(const Matrix& m)
 {
-    const float y = std::asin(std::clamp(-m[6], -1.0f, 1.0f));
-    float x{}, z{};
-    if (std::fabs(m[6]) < 0.99999f) {
-        x = std::atan2(m[7], m[8]);
-        z = std::atan2(m[3], m[0]);
-    } else {
-        z = std::atan2(-m[1], m[4]);
-    }
-    return { x * kDegrees, y * kDegrees, z * kDegrees };
+    const float attitude = std::asin(std::clamp(m[3], -1.0f, 1.0f));
+    if (std::fabs(m[3]) > 0.998f) return { std::atan2(m[2], m[8]) * kDegrees, std::copysign(90.0f, m[3]), 0.0f };
+    return { std::atan2(-m[6], m[0]) * kDegrees, attitude * kDegrees, std::atan2(-m[5], m[4]) * kDegrees };
 }
 
-inline Matrix EulerToMatrix(float a_x, float a_y, float a_z)
+inline Matrix EulerToMatrix(float a_heading, float a_attitude, float a_bank)
 {
-    const float x = a_x / kDegrees, y = a_y / kDegrees, z = a_z / kDegrees;
-    const float cx = std::cos(x), sx = std::sin(x), cy = std::cos(y), sy = std::sin(y), cz = std::cos(z), sz = std::sin(z);
-    return { cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx,
-             sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx,
-             -sy,     cy * sx,                cy * cx };
+    const float h = a_heading / kDegrees, a = a_attitude / kDegrees, b = a_bank / kDegrees;
+    const float ch = std::cos(h), sh = std::sin(h), ca = std::cos(a), sa = std::sin(a), cb = std::cos(b), sb = std::sin(b);
+    return { ch * ca,  sh * sb - ch * sa * cb, ch * sa * sb + sh * cb,
+             sa,       ca * cb,                -ca * sb,
+             -sh * ca, sh * sa * cb + ch * sb, ch * cb - sh * sa * sb };
 }
 
 // ---- mod events ----------------------------------------------------------------------------------------------------

@@ -187,13 +187,14 @@ bool Register(RE::BSScript::IVirtualMachine* a_vm)
         return out;
     });
     vm.BindNativeMethod(kScript, "IsProgramRunning", +[](Global, S a_exe) {
+        const auto wanted = ScriptPath(a_exe);
+        if (!wanted) return false;
         const auto snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if (snapshot == INVALID_HANDLE_VALUE) return false;
         PROCESSENTRY32W entry{ .dwSize = sizeof(PROCESSENTRY32W) };
-        const auto wanted = std::filesystem::path(a_exe).wstring();
         bool found = false;
         for (bool more = Process32FirstW(snapshot, &entry); more && !found; more = Process32NextW(snapshot, &entry)) {
-            found = _wcsicmp(entry.szExeFile, wanted.c_str()) == 0;
+            found = _wcsicmp(entry.szExeFile, wanted->c_str()) == 0;
         }
         CloseHandle(snapshot);
         return found;

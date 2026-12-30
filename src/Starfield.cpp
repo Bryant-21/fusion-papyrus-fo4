@@ -347,10 +347,10 @@ bool Register(RE::BSScript::IVirtualMachine* a_vm)
         auto* camera = RE::PlayerCamera::GetSingleton();
         const auto* root = camera ? camera->cameraRoot.get() : nullptr;
         if (!root || !a_target) return 0.0f;
-        const auto& m = root->world.rotate.entry;  // column 1 of the world rotation is the camera's forward
+        const auto& m = root->world.rotate.entry;  // row 1 of the world rotation is the camera's forward
         const auto& at = root->world.translate;
         const auto to = a_target->GetPosition();
-        return pure::HeadingDelta(at.x, at.y, m[0].y, m[1].y, to.x, to.y);
+        return pure::HeadingDelta(at.x, at.y, m[1].x, m[1].y, to.x, to.y);
     });
     vm.BindNativeMethod(kScript, "GetPlayerActiveQuests", +[](Global) {
         std::vector<RE::TESQuest*> out;

@@ -2,6 +2,7 @@
 
 #include "GameIDs.h"
 #include "Geck.h"
+#include "GeckGreet.h"
 #include "EditorIdCache.h"
 #include "GeckPure.h"
 #include "Settings.h"
@@ -44,6 +45,7 @@ constexpr std::uint32_t kFatigueRecord = 'FATG';
 constexpr std::uint32_t kNoActivationSoundRecord = 'NOAS';
 constexpr std::uint32_t kTalkRecord = 'TALK';
 constexpr std::uint32_t kScriptPackageFlag = 0x4000;
+constexpr std::uint32_t kMustCompleteFlag = 0x4;
 
 // ---- FO4's own script commands ---------------------------------------------------------------------------------
 
@@ -78,7 +80,8 @@ float EvalInt(Global, RE::TESObjectREFR* subject, RE::BSFixedString function, st
         reinterpret_cast<void*>(static_cast<std::intptr_t>(param2)));
 }
 
-// What the console does with a typed line: compile it into a temporary SCPT and run it on the reference.
+// Compiles the line into a temporary SCPT and runs it on the reference, as the console does with a typed line. Not with
+// Script::CompileAndRun: that runs it in console mode, where commands report to the console, which scripts never did.
 void Run(Global, RE::TESObjectREFR* self, RE::BSFixedString line)
 {
     if (!line.c_str() || !*line.c_str()) return;
@@ -90,7 +93,11 @@ void Run(Global, RE::TESObjectREFR* self, RE::BSFixedString line)
     }
     RE::ScriptCompiler compiler;
     script->SetText(line.c_str());
-    script->CompileAndRun(&compiler, RE::COMPILER_NAME::kSystemWindow, self);
+    using CompileFn = bool (*)(RE::Script*, RE::ScriptCompiler*, RE::COMPILER_NAME, RE::TESObjectREFR*);
+    using RunFn = bool (*)(RE::Script*, RE::TESObjectREFR*, RE::ScriptLocals*, RE::TESObjectREFR*, bool);
+    static REL::Relocation<CompileFn> compile{ ids::ScriptCompilePartialScript };
+    static REL::Relocation<RunFn> run{ ids::ScriptRun };
+    if (compile(script, &compiler, RE::COMPILER_NAME::kSystemWindow, self)) run(script, self, nullptr, nullptr, true);
     delete script;
 }
 
@@ -330,11 +337,61 @@ RE::TESPackage* PackageDue(RE::Actor* actor)
     return nullptr;
 }
 
+// Script packages that have not ended yet, by actor.
+// shortcut: not saved, so an evaluation after a load in the middle of one still ends it.
+std::mutex scriptPackagesLock;
+std::unordered_map<RE::TESFormID, RE::TESFormID> scriptPackages;
+// Packages that ended while their actor has not left them yet: a greeting is still said then.
+std::unordered_map<RE::TESFormID, RE::TESFormID> endedPackages;
+// Packages that got "must complete" from AddScriptPackageNow. Schedules can use them too, so it goes with the last actor.
+std::unordered_set<RE::TESFormID> heldPackages;
+
+void ReleasePackage(RE::TESFormID id)
+{
+    if (std::ranges::any_of(scriptPackages, [id](const auto& entry) { return entry.second == id; }) || heldPackages.erase(id) == 0) return;
+    if (auto* package = RE::TESForm::GetFormByID<RE::TESPackage>(id)) package->data.packFlags &= ~kMustCompleteFlag;
+}
+
+bool RunsScriptPackage(const RE::Actor* actor, const RE::TESPackage* running)
+{
+    const std::scoped_lock guard(scriptPackagesLock);
+    const auto found = scriptPackages.find(actor->GetFormID());
+    return found != scriptPackages.end() && found->second == running->GetFormID();
+}
+
+void ScriptPackageOver(RE::TESFormID actor, RE::TESFormID package)
+{
+    const std::scoped_lock guard(scriptPackagesLock);
+    if (const auto found = scriptPackages.find(actor); found != scriptPackages.end() && found->second == package) {
+        scriptPackages.erase(found);
+        ReleasePackage(package);
+    }
+}
+
+void NotePackageEvent(RE::TESFormID actor, RE::TESFormID package, bool ended)
+{
+    const std::scoped_lock guard(scriptPackagesLock);
+    if (ended) endedPackages[actor] = package;
+    else endedPackages.erase(actor);
+}
+
+bool YetToLeave(RE::TESFormID actor, RE::TESFormID package)
+{
+    const std::scoped_lock guard(scriptPackagesLock);
+    const auto found = endedPackages.find(actor);
+    return found != endedPackages.end() && found->second == package;
+}
+
 void EvaluatePackageNow(RE::Actor* actor)
 {
+    const auto* running = CurrentPackage(actor);
+    // Actor::EvaluatePackage ends the running action first, and a script package without one counts as completed.
+    if (running && RunsScriptPackage(actor, running)) {
+        spdlog::info("Fusion:Geck: {:08X} keeps script package {:08X}; not evaluated", actor->GetFormID(), running->GetFormID());
+        return;
+    }
     // The actor can pick the package a stage unlocks before the stage's script asks for it.
-    if (const auto* running = CurrentPackage(actor);
-        running && pure::SpentByEvaluation(running->data.packFlags, running->packSched.psData.duration) && PackageDue(actor) == running) {
+    if (running && pure::SpentByEvaluation(running->data.packFlags, running->packSched.psData.duration) && PackageDue(actor) == running) {
         spdlog::info("Fusion:Geck: {:08X} already runs package {:08X}; not evaluated again", actor->GetFormID(), running->GetFormID());
         return;
     }
@@ -343,13 +400,29 @@ void EvaluatePackageNow(RE::Actor* actor)
     evaluate(actor, false, false);
 }
 
-// FNV keeps a script package until it completes. FO4's script-package flag (TESPackage::SetScriptPackage,
-// PACKAGE_DATA 0x4000) makes AIProcess::CheckforNewPackage keep it through re-evaluation until its procedure is
-// done; PutCreatedPackage then runs it now, as Actor::InitiateSummonCreatureDefendPackage does.
+// FNV keeps a script package until it completes. AIProcess::CheckforNewPackage keeps only one that must complete, and
+// goes back to the schedule at once with any other: New Vegas' lift robot never came to ask "Where to?".
+// PutCreatedPackage then runs it now, as Actor::InitiateSummonCreatureDefendPackage does.
+// shortcut: a game loaded while such a package runs goes back to the schedule, as neither flag is saved.
 void AddScriptPackageNow(RE::Actor* actor, RE::TESPackage* package)
 {
     package->data.packFlags |= kScriptPackageFlag;
+    {
+        const std::scoped_lock guard(scriptPackagesLock);
+        const auto before = std::exchange(scriptPackages[actor->GetFormID()], package->GetFormID());
+        if (before != package->GetFormID()) ReleasePackage(before);
+        if ((package->data.packFlags & kMustCompleteFlag) == 0) {
+            package->data.packFlags |= kMustCompleteFlag;
+            heldPackages.insert(package->GetFormID());
+        }
+    }
     actor->PutCreatedPackage(package, false, false, false);
+    // What the last package left behind would complete this one before it began: its "procedure done" bit, which
+    // AIProcess::CheckforNewPackage clears for its own picks, and an evaluation asked for but not made yet.
+    constexpr std::uint8_t kProcedureDone = 0x2;
+    constexpr std::uint32_t kEvaluationAsked = 0x10000;
+    actor->currentProcess->lowProcessFlags &= static_cast<std::uint8_t>(~kProcedureDone);
+    actor->niFlags.flags &= ~kEvaluationAsked;
 }
 
 // Actor::CleanupCommandedActor drops a script package the same way: clear TESPackage::SetScriptPackage on the
@@ -359,6 +432,7 @@ void RemoveScriptPackageNow(RE::Actor* actor, RE::TESPackage* package)
     auto* running = CurrentPackage(actor);
     if (!running || (running->data.packFlags & kScriptPackageFlag) == 0 || (package && running != package)) return;
     running->data.packFlags &= ~kScriptPackageFlag;
+    ScriptPackageOver(actor->GetFormID(), running->GetFormID());
     EvaluatePackageNow(actor);
 }
 
@@ -420,6 +494,13 @@ void TickOrders()
             EvaluatePackageNow(actor);
             break;
         case pure::PackageOrder::Kind::kAdd:
+            // Leaving the last run of the package would end the new one with it.
+            if (order.ticks <= pure::PackageOrder::kWaitLimit && YetToLeave(order.actor, order.package) && PackageDue(actor) != package) {
+                EvaluatePackageNow(actor);
+                const std::scoped_lock guard(ordersLock);
+                orders.push_back(order);
+                break;
+            }
             AddScriptPackageNow(actor, package);
             break;
         case pure::PackageOrder::Kind::kRemove:
@@ -729,6 +810,36 @@ RE::TESObjectREFR* TakeConversationPartner(RE::TESObjectREFR* speaker)
     return target ? target->As<RE::Actor>() : nullptr;
 }
 
+// GECK runs `Begin SayToDone <topic>` also when none of the topic's lines may be said; New Vegas' ending asks for every
+// slide in turn and leaves the untold ones to that. The converter runs the block from the end of each line, so here it
+// runs from the script. False when the speaker's scripts have no such block.
+bool RunSayToDone(RE::TESObjectREFR* speaker, RE::TESTopic* topic)
+{
+    // shortcut: a silent topic asked for again at once stays silent, a script that waits for a line that way would need a timer
+    static std::unordered_map<std::uint64_t, std::chrono::steady_clock::time_point> last;
+    const auto now = std::chrono::steady_clock::now();
+    auto& before = last[static_cast<std::uint64_t>(speaker->GetFormID()) << 32 | topic->GetFormID()];
+    if (now - std::exchange(before, now) < std::chrono::seconds{ 1 }) return false;
+    const auto name = edid::Name(topic);
+    const auto* game = RE::GameVM::GetSingleton();
+    const auto vm = game ? game->GetVM() : nullptr;
+    if (!vm || name.empty()) return false;
+    const auto block = "B21_SayToDone_" + name;
+    const auto handle = vm->GetObjectHandlePolicy().GetHandleForObject(static_cast<std::uint32_t>(speaker->GetFormType()), speaker);
+    std::vector<RE::BSFixedString> scripts;
+    vm->ForEachBoundObject(handle, [&](RE::BSScript::Object* script) {
+        const auto* type = script ? script->GetTypeInfo() : nullptr;
+        for (std::uint32_t i = 0; type && i < type->GetNumMemberFuncs(); ++i) {
+            const auto& function = type->GetMemberFuncIter()[i].func;
+            if (function && _stricmp(function->GetName().c_str(), block.c_str()) == 0) scripts.emplace_back(type->GetName());
+        }
+        return RE::BSContainer::ForEachResult::kContinue;
+    });
+    const RE::BSTThreadScrapFunction<bool(RE::BSScrapArray<RE::BSScript::Variable>&)> noArguments{ [](auto&) { return true; } };
+    for (const auto& script : scripts) vm->DispatchMethodCall(handle, script, block.c_str(), noArguments, RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor>{});
+    return !scripts.empty();
+}
+
 // GECK SayTo. An actor that talks to a talking activator starts a conversation with it, as StartConversation does with
 // another actor; any other target that is no actor is nobody to talk to.
 void SayToActor(Global, RE::TESObjectREFR* speaker, RE::TESTopic* topic, RE::TESObjectREFR* target)
@@ -739,6 +850,10 @@ void SayToActor(Global, RE::TESObjectREFR* speaker, RE::TESTopic* topic, RE::TES
     if (speaker->As<RE::Actor>() && target && !target->As<RE::Actor>()) {
         if (TalkingActivator(target)) HoldForceGreets(topic, true, { speaker });
         else target = nullptr;
+    }
+    if (!FindLine(topic, speaker, target).info && RunSayToDone(speaker, topic)) {
+        spdlog::info("Fusion:Geck: {:08X} has nothing to say in topic {:08X}; its SayToDone runs", speaker->GetFormID(), topic->GetFormID());
+        return;
     }
     Say(speaker, topic, target);
 }
@@ -785,6 +900,14 @@ bool CanTalkNow(RE::Actor* speaker)
            speaker->GetPosition().GetDistance(player->GetPosition()) <= kTalkDistance;
 }
 
+// The source games turn the view to whoever starts a talk. FO4 offers the answers of a scene only to a player who looks
+// at the speaker, so Doc Mitchell seemed to fall silent to a player who sat down facing the couch.
+void LookAtSpeaker(RE::PlayerCharacter* player, const RE::Actor* speaker)
+{
+    const auto to = speaker->GetLookingAtLocation() - player->GetLookingAtLocation();
+    player->SetAngleOnReference({ -std::atan2(to.z, std::hypot(to.x, to.y)), player->data.angle.y, std::atan2(to.x, to.y) });
+}
+
 bool HasTalks()
 {
     const std::scoped_lock guard(talksLock);
@@ -799,7 +922,8 @@ void TickTalks()
         const auto* topics = RE::MenuTopicManager::GetSingleton();
         for (auto it = talks.begin(); it != talks.end();) {
             auto* speaker = RE::TESForm::GetFormByID<RE::Actor>(it->first);
-            const bool opened = speaker && it->second.Opened(topics && topics->menuOpen && topics->speaker.get().get() == speaker);
+            const bool opened = speaker && (it->second.Opened(topics && topics->menuOpen && topics->speaker.get().get() == speaker) ||
+                                               it->second.Over(VoicePlaying(speaker)));
             if (!speaker || speaker->IsDeleted() || speaker->IsDead(false) || opened) {
                 if (opened) spdlog::info("Fusion:Geck: {:08X}'s conversation with the player has opened", it->first);
                 SetGate(it->second.gate, false);
@@ -813,18 +937,49 @@ void TickTalks()
     auto* player = RE::PlayerCharacter::GetSingleton();
     for (auto* speaker : activate) {
         spdlog::info("Fusion:Geck: {:08X} opens its conversation with the player", speaker->GetFormID());
+        LookAtSpeaker(player, speaker);
         speaker->ActivateRef(player, nullptr, 1, true, false, false);
     }
+}
+
+bool IsGreeting(const RE::TESTopicInfo* info, RE::TESFormID gate)
+{
+    constexpr std::uint16_t kGreetingSubtype = 118;
+    constexpr std::uint16_t kGetGlobalValue = 74;
+    if (!gate) return info->parentTopic->data.subtype == kGreetingSubtype;
+    const auto* global = RE::TESForm::GetFormByID(gate);
+    for (const auto* item = info->objConditions.head; item; item = item->next) {
+        const auto& function = item->data.functionData;
+        if (function.function.underlying() == kGetGlobalValue && function.param[0] == global) return true;
+    }
+    return false;
+}
+
+// The line a StartConversation with the player asked for has started: a greeting gated on that talk's global, or any
+// greeting where the talk has none.
+void TalkBegan(RE::TESFormID speaker, const RE::TESTopicInfo* info)
+{
+    const std::scoped_lock guard(talksLock);
+    const auto found = talks.find(speaker);
+    if (found == talks.end() || found->second.said || found->second.made == 0 || !IsGreeting(info, found->second.gate)) return;
+    found->second.said = true;
+    spdlog::info("Fusion:Geck: {:08X} says its line of the conversation with the player", speaker);
 }
 
 // Script::StartConversation without its location arguments. Between two NPCs the GECK topic is the conversation's
 // first line, which no FO4 dialogue package plays: the speaker says it to the target, and SayReply carries the
 // conversation on. With the player, see TickTalks.
-void StartConversation(Global, RE::Actor* speaker, RE::Actor* target, RE::TESTopic* topic)
+void StartConversation(Global, RE::TESObjectREFR* speakerRef, RE::Actor* target, RE::TESTopic* topic)
 {
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    auto* speaker = speakerRef ? speakerRef->As<RE::Actor>() : nullptr;
+    // An intercom or a control panel talks once activated. Its own script may block that, so only the default runs.
+    if (!speaker && target && target == player && TalkingActivator(speakerRef)) {
+        speakerRef->ActivateRef(player, nullptr, 1, true, false, false);
+        return;
+    }
     if (!speaker || !target || speaker->IsDeleted() || target->IsDeleted()) return;
     if (speaker->DoGetSitSleepState() == RE::SIT_SLEEP_STATE::kIsSleeping) return;
-    auto* player = RE::PlayerCharacter::GetSingleton();
     if (speaker == player) {
         target->ActivateRef(player, nullptr, 1, false, false, false);
         return;
@@ -854,8 +1009,8 @@ void StartConversation(Global, RE::Actor* speaker, RE::Actor* target, RE::TESTop
         if (fresh) {
             spdlog::info("Fusion:Geck: StartConversation {:08X} -> player, topic {:08X}{}", speaker->GetFormID(), topic ? topic->GetFormID() : 0,
                 topic && !gate ? " (no B21_Conv_ gate: the talk opens on a greeting)" : "");
+            TickTalks();
         }
-        TickTalks();
         // A distant speaker comes over (FNV walks up to talk too), and the talk opens when it is close.
         if (speaker->Get3D() && speaker->GetPosition().GetDistance(player->GetPosition()) <= kTalkDistance) return;
     }
@@ -969,18 +1124,150 @@ void SetTalkingActivatorActor(Global, RE::TESObjectREFR* activator, RE::Actor* a
     else tact->RemoveChange(0x800000);
 }
 
-// FO4 keeps the GECK command: Script::UseWeaponFunction stops combat, then Actor::InitiateUseWeaponPackage builds a
-// temporary UseWeapon package (location, weapon, target, volley = shots) and runs it.
+// FO4 keeps the GECK command (Script::UseWeaponFunction), but its package has no procedure tree and nothing runs its type
+// any more: the actor stands in it for good. So the package is a created one like Actor::InitiateKeepAnEyeOnPackage's,
+// with the tree of FO4's own UseWeapon template (go there, then fire).
+constexpr RE::TESFormID kUseWeaponTemplate = 0x01D6B3;
+constexpr std::int8_t kCustomPackage = 0x12;
+constexpr std::int8_t kLegacyUseWeaponPackage = 0x10;
+
+struct PackageData  // IPackageData: BGSPackageDataBool / Int / Location / Ref / TargetSelector
+{
+    void* vtable;
+    std::uint8_t flags;  // 08: 2 = a Bool's value
+    union
+    {
+        std::int32_t integer;           // 10
+        RE::PackageLocation* location;  // 10
+        RE::PackageTarget* target;      // 10
+    };
+};
+
+struct CustomPackageData  // TESCustomPackageData
+{
+    void* vtable;
+    PackageData** values;            // 08: with ids and count a BGSPackageDataList
+    std::uint8_t* ids;               // 10
+    std::uint16_t count;             // 18
+    void* procedureTree;             // 20
+    void* names;                     // 28
+    RE::TESPackage* templateParent;  // 30: owns the tree when set
+};
+static_assert(offsetof(CustomPackageData, templateParent) == 0x30);
+
+// As a package made in the Creation Kit does. A copied tree loses which inputs its procedures use, and crashes.
+void UseTemplateTree(CustomPackageData* data, const CustomPackageData* source)
+{
+    data->templateParent = RE::TESForm::GetFormByID<RE::TESPackage>(kUseWeaponTemplate);
+    data->procedureTree = source->procedureTree;
+}
+
+struct LegacyUseWeaponData  // TESUseWeaponPackageData
+{
+    void* vtable;
+    std::byte* target;          // 08: PackageTarget
+    std::byte* targetLocation;  // 10: PackageLocation
+    bool alwaysHit;             // 18
+    bool doNoDamage;            // 19
+    bool crouch;                // 1A
+    bool holdFire;              // 1B
+    bool volleyFire;            // 1C
+    bool repeatFire;            // 1D
+    std::uint16_t burst;        // 1E
+    std::uint16_t shots;        // 20
+};
+static_assert(offsetof(LegacyUseWeaponData, shots) == 0x20);
+
+// PackageLocation: type at 08 (0 = near a reference), handle at 18. PackageTarget: type at 00 (0 = a reference,
+// 1 = an object), handle or form at 08.
+RE::TESObjectREFR* ReferenceAt(const std::byte* data, std::size_t type, std::size_t handle)
+{
+    if (!data || data[type] != std::byte{ 0 }) return nullptr;
+    return reinterpret_cast<const RE::ObjectRefHandle*>(data + handle)->get().get();
+}
+
+struct WeaponUse
+{
+    RE::TESObjectWEAP* weapon;
+    RE::TESObjectREFR* location;
+    RE::TESObjectREFR* target;
+    std::int32_t shots;
+    bool crouch;
+    bool holdFire;
+    bool alwaysHit;
+    bool doNoDamage;
+};
+
+const CustomPackageData* UseWeaponTemplate()
+{
+    const auto* package = RE::TESForm::GetFormByID<RE::TESPackage>(kUseWeaponTemplate);
+    return package ? reinterpret_cast<const CustomPackageData*>(package->packData) : nullptr;
+}
+
+void RunUseWeapon(RE::Actor* actor, const WeaponUse& use)
+{
+    const auto* source = UseWeaponTemplate();
+    if (!source || !actor->currentProcess) return;
+    using CreatePackageFn = RE::TESPackage* (*)(std::uint32_t);
+    static REL::Relocation<CreatePackageFn> create{ ids::TESPackageCreatePackage };
+    auto* package = create(kCustomPackage);
+    if (!package || !package->packData) return;
+    auto* data = reinterpret_cast<CustomPackageData*>(package->packData);
+    using CopyValuesFn = void (*)(void*, const void*);
+    static REL::Relocation<CopyValuesFn> copyValues{ ids::BGSPackageDataListCopy };
+    copyValues(&data->values, &source->values);
+    UseTemplateTree(data, source);
+    for (std::uint16_t i = 0; i < data->count; ++i) {
+        auto& value = *data->values[i];
+        const auto setBool = [&](bool on) { value.flags = static_cast<std::uint8_t>(on ? value.flags | 2 : value.flags & ~2); };
+        const auto setReference = [](void* at, RE::TESObjectREFR* ref) { *static_cast<RE::ObjectRefHandle*>(at) = ref ? ref->GetHandle() : RE::ObjectRefHandle{}; };
+        switch (data->ids[i]) {
+        case 0: {  // Location
+            auto* place = reinterpret_cast<std::byte*>(value.location);
+            place[0x08] = std::byte{ 0 };
+            setReference(place + 0x18, use.location ? use.location : actor);
+            break;
+        }
+        case 1: {  // Weapon to Use
+            auto* object = reinterpret_cast<std::byte*>(value.target);
+            object[0] = std::byte{ 1 };
+            *reinterpret_cast<RE::TESForm**>(object + 8) = use.weapon;
+            break;
+        }
+        case 2: {  // target
+            auto* object = reinterpret_cast<std::byte*>(value.target);
+            object[0] = std::byte{ 0 };
+            *reinterpret_cast<std::uint64_t*>(object + 8) = 0;
+            setReference(object + 8, use.target);
+            break;
+        }
+        case 3: setBool(use.alwaysHit); break;
+        case 4: setBool(true); break;  // Head-track the Target?
+        case 6: setBool(use.crouch); break;
+        case 7: setBool(use.doNoDamage); break;
+        case 8: setBool(use.holdFire); break;
+        case 11: value.integer = use.shots; break;  // Volleys To Fire, of one shot each
+        default: break;
+        }
+    }
+    package->data.packFlags |= 6;  // as InitiateKeepAnEyeOnPackage
+    package->procedureType = static_cast<RE::PACKAGE_PROCEDURE_TYPE>(-1);  // PutCreatedPackage works it out
+    actor->StopCombat();
+    actor->PutCreatedPackage(package, true, true, false);
+}
+
+// shortcut: the target location (the last GECK argument) is not used, no converted script passes one.
 void UseWeapon(Global, RE::Actor* actor, RE::TESObjectWEAP* weapon, RE::TESObjectREFR* location, RE::TESObjectREFR* target,
-    std::int32_t shots, bool crouch, bool holdFire, bool alwaysHit, bool doNoDamage, RE::TESObjectREFR* targetLocation)
+    std::int32_t shots, bool crouch, bool holdFire, bool alwaysHit, bool doNoDamage, RE::TESObjectREFR*)
 {
     if (!actor || !weapon) return;
-    using InitiateUseWeaponPackageFn = void (*)(RE::Actor*, RE::TESBoundObject*, RE::TESObjectREFR*, RE::TESObjectREFR*,
-        std::uint16_t, RE::TESObjectREFR*, bool, bool, bool, bool);
-    static REL::Relocation<InitiateUseWeaponPackageFn> initiate{ ids::ActorInitiateUseWeaponPackage };
-    actor->StopCombat();
-    initiate(actor, weapon, location, target, static_cast<std::uint16_t>(std::clamp(shots, 0, 0xFFFF)), targetLocation, crouch,
-        holdFire, alwaysHit, doNoDamage);
+    const auto id = [](const RE::TESForm* form) { return form ? form->GetFormID() : 0; };
+    F4SE::GetTaskInterface()->AddTask([actor = id(actor), weapon, location = id(location), target = id(target),
+                                          shots = std::clamp(shots, 0, 0xFFFF), crouch, holdFire, alwaysHit, doNoDamage] {
+        const auto ref = [](RE::TESFormID form) { return form ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(form) : nullptr; };
+        auto* shooter = RE::TESForm::GetFormByID<RE::Actor>(actor);
+        if (shooter) RunUseWeapon(shooter, { weapon, ref(location), ref(target), shots, crouch, holdFire, alwaysHit, doNoDamage });
+    });
 }
 
 // ---- Ignore crime ------------------------------------------------------------------------------------------------
@@ -1217,6 +1504,38 @@ void RegisterForSayToDone(Global, RE::TESObjectREFR* speaker, RE::BSFixedString 
 }
 
 void GreetBegan(RE::TESFormID speaker, RE::TESFormID topic);
+bool LegacyFallout(const RE::TESForm* form);
+
+// GECK opens the dialogue menu for every line an actor says to the player. Fallout 4 speaks one without answers and opens
+// none, so a speaker's `MenuMode 1009` block, which moves it on once the talk is over, never ran: New Vegas' lift robot
+// said "Where to?" and showed no floors.
+void EndTalkWithoutMenu(RE::TESObjectREFR& speaker)
+{
+    const auto* topics = RE::MenuTopicManager::GetSingleton();
+    if (!speaker.As<RE::Actor>() || !LegacyFallout(&speaker) || !topics || topics->menuOpen) return;
+    const auto* game = RE::GameVM::GetSingleton();
+    const auto vm = game ? game->GetVM() : nullptr;
+    if (!vm) return;
+    const auto handle = vm->GetObjectHandlePolicy().GetHandleForObject(static_cast<std::uint32_t>(speaker.GetFormType()), &speaker);
+    std::vector<RE::BSFixedString> scripts;
+    vm->ForEachBoundObject(handle, [&](RE::BSScript::Object* script) {
+        const auto* type = script ? script->GetTypeInfo() : nullptr;
+        for (std::uint32_t i = 0; type && i < type->GetNumMemberFuncs(); ++i) {
+            const auto& function = type->GetMemberFuncIter()[i].func;
+            if (function && _stricmp(function->GetName().c_str(), "OnMenuOpenCloseEvent") == 0) scripts.emplace_back(type->GetName());
+        }
+        return RE::BSContainer::ForEachResult::kContinue;
+    });
+    const RE::BSTThreadScrapFunction<bool(RE::BSScrapArray<RE::BSScript::Variable>&)> closed{ [](auto& out) {
+        RE::BSScrapArray<RE::BSScript::Variable> values{ 2u };
+        values[0] = RE::BSFixedString("DialogueMenu");
+        values[1] = false;
+        out = std::move(values);
+        return true;
+    } };
+    if (!scripts.empty()) spdlog::info("Fusion:Geck: {:08X} said its line without the dialogue menu; its script hears the talk is over", speaker.GetFormID());
+    for (const auto& script : scripts) vm->DispatchMethodCall(handle, script, "OnMenuOpenCloseEvent", closed, RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor>{});
+}
 
 class SayToDoneSink final : public RE::BSTEventSink<RE::TESTopicInfoEvent> {
 public:
@@ -1226,13 +1545,17 @@ public:
         if (!speaker) return RE::BSEventNotifyControl::kContinue;
         const bool ended = a_event.eventType == RE::TESTopicInfoEvent::EventType::kEnd;
         if (const auto* info = RE::TESForm::GetFormByID<RE::TESTopicInfo>(a_event.topicInfoFormID); info && info->parentTopic) {
-            if (!ended) GreetBegan(speaker->GetFormID(), info->parentTopic->GetFormID());
+            if (!ended) {
+                GreetBegan(speaker->GetFormID(), info->parentTopic->GetFormID());
+                TalkBegan(speaker->GetFormID(), info);
+            }
             const std::scoped_lock guard(linesLock);
             if (const auto found = lines.find(speaker->GetFormID()); found != lines.end())
                 found->second.Heard(info->parentTopic->GetFormID(), info->GetFormID(), ended);
             if (ended && info->parentTopic->GetFormID() == conversationTopic) conversation.Ended();
         }
         if (!ended) return RE::BSEventNotifyControl::kContinue;
+        EndTalkWithoutMenu(*speaker);
         std::string script;
         {
             const std::scoped_lock guard(sayToDoneLock);
@@ -1312,10 +1635,46 @@ std::atomic_bool anyGreets{};
 using QueueActorGreetPlayerFn = void (*)(RE::TaskQueueInterface*, RE::Actor*, RE::TESTopicInfo*);
 QueueActorGreetPlayerFn originalQueueActorGreetPlayer{};
 
+// The converter gives only a person whose talk has answers a second copy of each greeting for force greets. Everyone
+// else's greetings pass for an activated person alone, so FO4's force greet finds no line and ends in silence.
+// FO4 can pick a schedule's force greet again as soon as it is done, FO3 runs it once: only another package or a
+// script's order lets it greet again. A line with a scene and no data of its own opens the talk menu, it says nothing.
+std::unordered_map<RE::TESFormID, RE::TESFormID> plainGreets;
+
+RE::TESTopicInfo* GreetingWhenActivated(RE::Actor* actor, const RE::TESPackage* package)
+{
+    auto* high = actor->currentProcess ? actor->currentProcess->high : nullptr;
+    if (!high) return nullptr;
+    if (!RunsScriptPackage(actor, package)) {
+        const std::scoped_lock guard(greetsLock);
+        if (const auto found = plainGreets.find(actor->GetFormID()); found != plainGreets.end() && found->second == package->GetFormID()) return nullptr;
+    }
+    using GetTopicInfoForPlayerGreetingFn = RE::TESTopicInfo* (*)(RE::TESObjectREFR*);
+    static REL::Relocation<GetTopicInfoForPlayerGreetingFn> getInfo{ ids::TESObjectREFRGetTopicInfoForPlayerGreeting };
+    high->playerActivated = true;
+    auto* info = getInfo(actor);
+    high->playerActivated = false;
+    if (!info || !info->parentTopic || (info->IsStartSceneOnEnd() && !info->dataInfo)) return nullptr;
+    spdlog::info("Fusion:Geck: {:08X}'s force greet {:08X} says the greeting {:08X} of an activated person", actor->GetFormID(), package->GetFormID(), info->GetFormID());
+    const std::scoped_lock guard(greetsLock);
+    plainGreets[actor->GetFormID()] = package->GetFormID();
+    // The converter's greeting only names the line it stands for. AIProcess::ProcessGreet would say nothing for it.
+    return info->dataInfo && info->dataInfo->parentTopic ? info->dataInfo : info;
+}
+
 // Runs on the actor update threads. A force greet with no line to say queues none: that one is never asked again.
 void QueueActorGreetPlayer(RE::TaskQueueInterface* queue, RE::Actor* actor, RE::TESTopicInfo* info)
 {
-    if (auto* package = actor && info && info->parentTopic ? CurrentPackage(actor) : nullptr; package && LegacyFallout(package)) {
+    auto* package = actor ? CurrentPackage(actor) : nullptr;
+    if (package && !LegacyFallout(package)) package = nullptr;
+    // The greet is over once it is queued, and the change to the next package cuts the line off before it begins. So
+    // TickGreets says it after that change.
+    if (auto* plain = package && !info ? GreetingWhenActivated(actor, package) : nullptr) {
+        const std::scoped_lock guard(greetsLock);
+        greets[actor->GetFormID()] = { .package = package->GetFormID(), .topic = plain->parentTopic->GetFormID(), .info = plain->GetFormID(), .queued = false, .plain = true };
+        anyGreets = true;
+    }
+    if (package && info && info->parentTopic) {
         const std::scoped_lock guard(greetsLock);
         greets[actor->GetFormID()] = { .package = package->GetFormID(), .topic = info->parentTopic->GetFormID(), .info = info->GetFormID() };
         anyGreets = true;
@@ -1345,6 +1704,14 @@ void ResetPlayerGreetFlag(RE::PlayerCharacter* player)
     reset(player);
 }
 
+// The queued greeting looks its line up again as if nobody had activated the speaker, and one without answers has none then.
+void StartGreeting(RE::Actor* actor, RE::TESTopicInfo* info)
+{
+    using StartGreetingPlayerFn = bool (*)(RE::Actor*, RE::TESTopicInfo*, bool);
+    static REL::Relocation<StartGreetingPlayerFn> startGreetingPlayer{ ids::ActorStartGreetingPlayer };
+    startGreetingPlayer(actor, info, false);
+}
+
 void TickGreets()
 {
     auto* player = RE::PlayerCharacter::GetSingleton();
@@ -1352,7 +1719,8 @@ void TickGreets()
     if (const auto* ui = RE::UI::GetSingleton(); !ui || ui->GameIsPaused() || !player || !topics) return;
     const GreetGates gates = ReadGreetGates(*player);
     const bool playerBusy = gates.conversation || gates.menu || gates.greeting || (gates.byteE00 & 0x40) || !CanForceGreet(player);
-    std::vector<std::pair<RE::Actor*, RE::TESTopicInfo*>> due;
+    std::vector<std::tuple<RE::Actor*, RE::TESTopicInfo*, bool>> due;
+    std::vector<RE::Actor*> unsaid;
     {
         const std::scoped_lock guard(greetsLock);
         for (auto it = greets.begin(); it != greets.end();) {
@@ -1360,7 +1728,7 @@ void TickGreets()
             auto* info = RE::TESForm::GetFormByID<RE::TESTopicInfo>(it->second.info);
             const auto* package = actor && actor->currentProcess && actor->Get3D() && !actor->IsDead(false) ? CurrentPackage(actor) : nullptr;
             // Said after all, or the package is over: its conditions failed, or the actor went.
-            if (!info || !package || package->GetFormID() != it->second.package || topics->IsCurrentSpeaker(actor->GetHandle())) {
+            if (!info || !package || (package->GetFormID() != it->second.package && !it->second.plain) || topics->IsCurrentSpeaker(actor->GetHandle())) {
                 it = greets.erase(it);
                 continue;
             }
@@ -1371,9 +1739,10 @@ void TickGreets()
                     it->first, it->second.package, it->second.info);
                 if (gates.greeting && !gates.menu && player->dialogueItemTarget == actor->GetHandle()) ResetPlayerGreetFlag(player);
             } else if (act == pure::ForceGreetRetry::Act::kRetry) {
-                due.emplace_back(actor, info);
+                due.emplace_back(actor, info, it->second.plain);
             } else if (act == pure::ForceGreetRetry::Act::kForget) {
                 spdlog::info("Fusion:Geck: {:08X} gives up force greet {:08X}", it->first, it->second.package);
+                if (it->second.plain) unsaid.push_back(actor);
                 it = greets.erase(it);
                 continue;
             }
@@ -1382,7 +1751,12 @@ void TickGreets()
         anyGreets = !greets.empty();
     }
     // Outside the lock: the greeting can begin at once, and its event lands in GreetBegan.
-    for (const auto& [actor, info] : due) originalQueueActorGreetPlayer(RE::TaskQueueInterface::GetSingleton(), actor, info);
+    for (const auto& [actor, info, plain] : due) {
+        if (plain) StartGreeting(actor, info);
+        else originalQueueActorGreetPlayer(RE::TaskQueueInterface::GetSingleton(), actor, info);
+    }
+    // A script waiting for the end of a talk that never began refuses every later one: New Vegas' lift robot stayed silent for good.
+    for (auto* actor : unsaid) EndTalkWithoutMenu(*actor);
 }
 
 class PackageSink final : public RE::BSTEventSink<RE::TESPackageEvent> {
@@ -1395,6 +1769,12 @@ public:
         if (!actor || !vm) return RE::BSEventNotifyControl::kContinue;
         using Type = RE::TESPackageEvent::EventType;
         const Type type = a_event.eventType.get();
+        NotePackageEvent(actor->GetFormID(), a_event.packageFormID, type == Type::kEnd);
+        if (type != Type::kBegin) ScriptPackageOver(actor->GetFormID(), a_event.packageFormID);
+        else {
+            const std::scoped_lock guard(greetsLock);
+            if (const auto found = plainGreets.find(actor->GetFormID()); found != plainGreets.end() && found->second != a_event.packageFormID) plainGreets.erase(found);
+        }
         const RE::BSFixedString name = type == Type::kBegin ? "OnPackageStart" : type == Type::kEnd ? "OnPackageEnd" : "OnPackageChange";
         auto* package = RE::TESForm::GetFormByID<RE::TESPackage>(a_event.packageFormID);
         if (auto* player = RE::PlayerCharacter::GetSingleton(); package && LegacyFallout(package) && player &&
@@ -1612,6 +1992,7 @@ bool CheckforNewPackage(RE::AIProcess* process, RE::Actor* actor, bool force)
         const std::scoped_lock guard(talkersLock);
         if (talkers.contains(actor->GetFormID())) return false;
     }
+    if (actor && greet::Holds(actor)) return false;
     return originalCheckforNewPackage(process, actor, force);
 }
 
@@ -1871,6 +2252,11 @@ void Revert()
         sayToDone.clear();
     }
     {
+        const std::scoped_lock guard(scriptPackagesLock);
+        scriptPackages.clear();
+        while (!heldPackages.empty()) ReleasePackage(*heldPackages.begin());
+    }
+    {
         const std::scoped_lock guard(linesLock);
         lines.clear();
         conversation = {};
@@ -1888,6 +2274,7 @@ void Revert()
     {
         const std::scoped_lock guard(greetsLock);
         greets.clear();
+        plainGreets.clear();
         anyGreets = false;
     }
     {
@@ -2097,6 +2484,34 @@ void Load()
     const auto* papyrus = F4SE::GetPapyrusInterface();
     if (!papyrus || !papyrus->Register(Register)) spdlog::error("Papyrus registration failed; Fusion:Geck natives unavailable");
     fusionframework::cosave::Add({ Save, LoadRecord, Revert });
+}
+
+// A save keeps a created package without its procedure tree. One made by an older version is the package nothing runs.
+void RestoreWeaponUses()
+{
+    const auto* lists = RE::ProcessLists::GetSingleton();
+    const auto* source = UseWeaponTemplate();
+    if (!lists || !source) return;
+    for (const auto* handles : { &lists->highActorHandles, &lists->middleHighActorHandles, &lists->middleLowActorHandles, &lists->lowActorHandles })
+        for (const auto& handle : *handles) {
+            const auto actor = handle.get();
+            auto* process = actor && actor->currentProcess ? actor->currentProcess->middleHigh : nullptr;
+            auto* package = process ? process->runOncePackage.package : nullptr;
+            if (!package || !package->IsCreated() || !package->packData) continue;
+            if (package->data.packType == kCustomPackage) {
+                auto* data = reinterpret_cast<CustomPackageData*>(package->packData);
+                if (!data->procedureTree) UseTemplateTree(data, source);
+            } else if (package->data.packType == kLegacyUseWeaponPackage && package->packTarg) {
+                const auto* old = reinterpret_cast<const LegacyUseWeaponData*>(package->packData);
+                const auto* object = reinterpret_cast<const std::byte*>(package->packTarg);
+                auto* form = object[0] == std::byte{ 1 } ? *reinterpret_cast<RE::TESForm* const*>(object + 8) : nullptr;
+                auto* weapon = form ? form->As<RE::TESObjectWEAP>() : nullptr;
+                if (!weapon) continue;
+                spdlog::info("Fusion:Geck: {:08X} was left in a UseWeapon package that never fired; it runs again", actor->GetFormID());
+                RunUseWeapon(actor.get(), { weapon, ReferenceAt(reinterpret_cast<const std::byte*>(package->packLoc), 0x08, 0x18),
+                                              ReferenceAt(old->target, 0x00, 0x08), old->shots, old->crouch, old->holdFire, old->alwaysHit, old->doNoDamage });
+            }
+        }
 }
 
 void OnGameDataReady()

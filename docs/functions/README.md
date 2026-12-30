@@ -25,9 +25,10 @@ Named after the game or the script extender plugin the functions come from.
 
 | Script | Working functions | Placeholders |
 | --- | ---: | ---: |
-| [Fusion:SKSE](SKSE.md) | 168 | 472 |
+| [Fusion:SKSE](SKSE.md) | 168 | 5 |
+| [Fusion:SKSEMissing](SKSEMissing.md) | 0 | 467 |
 | [Fusion:Skyrim](Skyrim.md) | 79 | 22 |
-| [Fusion:Starfield](Starfield.md) | 171 | 45 |
+| [Fusion:Starfield](Starfield.md) | 174 | 45 |
 | [Fusion:FO76](FO76.md) | 254 | 141 |
 | [Fusion:Geck](Geck.md) | 316 | 3 |
 | [Fusion:GameMode](GameMode.md) | 4 | 0 |
